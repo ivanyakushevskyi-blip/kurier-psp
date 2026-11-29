@@ -49,7 +49,11 @@ for src, b in SRC:
     fl = max(1, int(round(h / 3)))
     t34 = S34.btype(b, fl, a)                                            # тип і висота — як у генераторі city34
     fl34 = 1 if t34 == 'shed' else (2 if t34 == 'canopy' else fl)
-    lift = 0 if a < 30 else int(fl34 * S34.FLOOR)
+    lift = int(fl34 * S34.FLOOR)
+    if t34 == 'house':                                                   # як city34: 1 поверх (2 — OSM або тінь) + скатний дах
+        hs_ = b.get('h_src'); two = (hs_ == 'osm' and h >= 6) or (hs_ in ('shadow', None) and 7.5 <= h <= 12) or (src == 'ms' and h >= 7.5)
+        lift = int(S34.zpx(3.2 * (2 if two else 1) + 2.5))
+    if a < 30 or t34 == 'shed' and a < 60: lift = int(S34.zpx(3.2))      # сараї у дворах
     hull = cv2.convexHull(np.vstack([q, q - [0, lift]]).astype(np.float32)).reshape(-1, 2) if lift else q
     t = b.get('t', {})
     lab = t.get('name') or ((t.get('addr:street', '') + ', ' + t.get('addr:housenumber', '')) if t.get('addr:housenumber') else '')
