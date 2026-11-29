@@ -18,8 +18,25 @@ ML, MR, MT, MB = 90, 16, 16, 200          # запас: тінь правору�
 KIOSK_M2 = 30.0
 
 
+ROADS, FEN = [], []
+
+
+def load_roads_fences(D):
+    """дороги (для «паркан з боку вулиці» і «кіоск біля дороги») і лінії парканів ділянок (build/fences.json)"""
+    for w in D['w']:
+        hw_ = w['t'].get('highway')
+        if hw_ not in CD.ROAD_W: continue
+        P = np.array(w['pts'], np.float32) * CD.K
+        ROADS.append((P, max(2, int(CD.ROAD_W[hw_] / CD.MPP)), (P[:, 0].min(), P[:, 1].min(), P[:, 0].max(), P[:, 1].max())))
+    if os.path.exists('build/fences.json'):
+        for f in json.load(open('build/fences.json')):
+            P = np.array(f, np.float32).reshape(-1, 2)
+            FEN.append((P, (P[:, 0].min(), P[:, 1].min(), P[:, 0].max(), P[:, 1].max())))
+
+
 def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
+    load_roads_fences(D)
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
     for src, lst in (('osm', D['B']), ('sat', D['SAT'])):
@@ -45,7 +62,7 @@ def tile_jobs(W, H, lim=None):
     return js
 
 
-def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
+def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     cx0, cy0 = max(0, tx - ML), max(0, ty - MT)
     cx1, cy1 = min(W, tx + T + MR), min(H, ty + T + MB)
     cw, ch = cx1 - cx0, cy1 - cy0
@@ -57,19 +74,31 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
     ZB = np.full((ch, cw), -1e9, np.float32)
     # будинки, що можуть торкнутися полотна (фасад угору до ~MB пікс, тінь праворуч до ~ML)
     sel = [o for o in BL if o['bb'][2] >= cx0 - 4 and o['bb'][0] <= cx1 + 4 and o['bb'][3] >= cy0 - 4 and o['bb'][1] <= cy1 + 4]
-    # кіоски/будки: прибрати, землю під ними домалювати з околиці
+    # дороги -> відстань до дороги (пікс)
+    rm = np.ones((ch, cw), np.uint8)
+    for P_, wd, bb in ROADS:
+        if bb[2] < cx0 - 40 or bb[0] > cx1 + 40 or bb[3] < cy0 - 40 or bb[1] > cy1 + 40: continue
+        cv2.polylines(rm, [np.round(P_ - [cx0, cy0]).astype(np.int32)], False, 0, wd)
+    rdist = cv2.distanceTransform(rm, cv2.DIST_L2, 3)
+    def rd(x, y): return rdist[int(np.clip(y, 0, ch - 1)), int(np.clip(x, 0, cw - 1))]
+    # кіоски/будки біля дороги: прибрати, землю під ними домалювати з околиці; дрібне у дворах — сараї
     kmask = np.zeros((ch, cw), np.uint8)
+    bm = np.zeros((ch, cw), np.uint8)
     blist = []
     for o in sel:
         P = (o['P'] - np.array([cx0, cy0], np.float32)).astype(np.float32)
         if len(P) < 3: continue
-        if o['a'] < KIOSK_M2:
+        cv2.fillPoly(bm, [np.round(P).astype(np.int32)], 1)
+        if o['a'] < KIOSK_M2 and (o['a'] < 6 or rd(*P.mean(0)) < 8 / S.MPP):
             cv2.fillPoly(kmask, [np.round(P).astype(np.int32)], 1); continue
         rb, _ = S.roof_colors(0, o['b'], P)
         if rb is None: continue
         h = o['b']['h']; floors = max(1, int(round(h / 3.0)))
         tp = S.btype(o['b'], floors, o['a'])
-        if tp == 'shed': floors = 1
+        bt_ = o['b'].get('t', {}).get('building', 'yes')
+        if tp == 'shed' and o['a'] < 60 and bt_ not in ('garages', 'kiosk', 'service'): tp = 'yardshed'
+        if o['a'] < KIOSK_M2: tp = 'yardshed'
+        if tp in ('shed', 'yardshed'): floors = 1
         if tp == 'canopy': floors = 2
         if tp == 'house':                                              # хата: 1 поверх, 2 — лише за OSM або високою тінню
             hs_ = o['b'].get('h_src')
@@ -85,6 +114,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
         seed = int(o['bb'][0] * 7 + o['bb'][1] * 13)                    # стабільне «випадкове» для будинку між плитками
         hp = floors * S.FLOOR
         if tp == 'house' and not lm: hp = int(S.zpx(3.2 * floors + 2.5))           # стіни + схилий дах
+        if tp == 'yardshed': hp = int(S.zpx(3.2))
         blist.append(dict(i=seed, b=o['b'], P=P.astype(np.float32), rb=rb, floors=floors, tp=tp, hp=hp, lm=lm))
     if kmask.any():
         km = cv2.dilate(kmask, np.ones((5, 5), np.uint8))
@@ -101,9 +131,22 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
         ms = np.zeros((yb - ya, xb - xa), np.uint8)
         cv2.fillPoly(ms, [sh_ - [xa, ya]], 1); cv2.fillPoly(ms, [np.round(o['P'] - [xa, ya]).astype(np.int32)], 1)
         w_ = B[ya:yb, xa:xb]; mm = ms.astype(bool); w_[mm] = (w_[mm] * 0.74).astype(np.uint8)
-    # будинки від дальніх (північ) до ближніх
-    for o in sorted(blist, key=lambda z: z['P'][:, 1].max()):
-        base_y = o['P'][:, 1].max()
+    # паркани: шматки до ~3 м, кожен зі своєю «глибиною» (низ), щоб правильно ховатися за будинками / перед ними
+    bmd = cv2.dilate(bm, np.ones((9, 9), np.uint8))
+    items = [(o['P'][:, 1].max(), 0, o) for o in blist]
+    items += fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist)
+    # будинки й паркани від дальніх (північ) до ближніх
+    for base_y, kind, o in sorted(items, key=lambda z: z[0]):
+        if kind == 1:
+            p0, p1, fs, street, gate = o
+            P2 = np.array([p0, p1])
+            xa, ya, xb, yb = S._win(P2, 3, S.zpx(2.2) + 2)
+            if xb <= xa or yb <= ya: continue
+            B0 = B[ya:yb, xa:xb].copy()
+            S.draw_fence_piece(B, p0, p1, fs, street, gate)
+            ch_ = (B[ya:yb, xa:xb] != B0).any(2)
+            ZB[ya:yb, xa:xb][ch_] = base_y
+            continue
         lift = S.zpx(70) if (o.get('montblanc') or o.get('tower')) else o['hp']
         xa, ya, xb, yb = S._win(o['P'], 4, lift + 20)
         if xb <= xa or yb <= ya: continue
@@ -121,6 +164,51 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
     return B[oy:oy + th, ox:ox + tw], over[oy:oy + th, ox:ox + tw]
 
 
+def fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist):
+    """паркани приватного сектору: край тротуару з боку дворів (surf: 3 тротуар, 4 бордюр), лише біля хат.
+    Кожна ділянка (найближча хата) — свій паркан; ворота — навпроти хати."""
+    if surff is None: return []
+    ch, cw = rdist.shape
+    hs = [o for o in blist if o['tp'] == 'house']
+    if not hs: return []
+    sf = np.asarray(surff[cy0:cy1, cx0:cx1])
+    side = np.isin(sf, (3, 4)).astype(np.uint8)
+    hm = np.zeros((ch, cw), np.uint8)
+    for o in hs: cv2.fillPoly(hm, [np.round(o['P']).astype(np.int32)], 1)
+    hd = cv2.distanceTransform(1 - hm, cv2.DIST_L2, 3)
+    k_ = int(4 / S.MPP) | 1
+    nos = cv2.dilate(side, np.ones((k_, k_), np.uint8)) == 0                     # вулиця без тротуару — паркан біля краю дороги
+    edge = (((cv2.dilate(side, np.ones((3, 3), np.uint8)) > 0) & (side == 0) & (rdist > 0)) | (nos & (rdist >= 3) & (rdist < 4.5))) \
+        & (rdist < 14 / S.MPP) & (hd < 22 / S.MPP) & (bmd == 0) & ~crownc
+    if not edge.any(): return []
+    HC = np.array([o['P'].mean(0) for o in hs], np.float32)
+    cnts, _ = cv2.findContours(edge.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    pieces = []
+    for cn in cnts:
+        if len(cn) < 12: continue
+        q = cv2.approxPolyDP(cn.astype(np.float32), 1.0, False).reshape(-1, 2).astype(np.float32)
+        for k in range(len(q) - 1):
+            a, c = q[k], q[k + 1]; L = np.hypot(*(c - a))
+            n = max(1, int(np.ceil(L / 8)))
+            for j in range(n):
+                p0, p1 = a + (c - a) * j / n, a + (c - a) * (j + 1) / n
+                m = (p0 + p1) / 2
+                d = np.hypot(*(HC - m).T); h = int(np.argmin(d))
+                if d[h] > 30 / S.MPP: continue
+                pieces.append((p0, p1, h, float(d[h])))
+    # ворота: шматок, найближчий до хати
+    best = {}
+    for i, (p0, p1, h, d) in enumerate(pieces):
+        if h not in best or d < pieces[best[h]][3]: best[h] = i
+    gm = {h: (pieces[i][0] + pieces[i][1]) / 2 for h, i in best.items()}
+    out = []
+    for p0, p1, h, d in pieces:
+        rs = random.Random(hs[h]['i'] * 7 + 3); fs = S.fence_style(rs)
+        gate = np.hypot(*((p0 + p1) / 2 - gm[h])) * S.MPP < 1.8
+        out.append((max(p0[1], p1[1]) + 0.5, 1, (p0, p1, fs, True, gate)))
+    return out
+
+
 def draw_building(B, o):
     if o.get('montblanc'):
         S.draw_montblanc(B, o['P']); return
@@ -131,6 +219,8 @@ def draw_building(B, o):
     rs = random.Random(o['i'])
     if tp == 'house' and not o.get('lm') and os.environ.get('OLDHOUSE') != '1':
         S.draw_house(B, P, o['rb'], rs, floors); return
+    if tp == 'yardshed':
+        S.draw_house(B, P, o['rb'], rs, 1, shed=True); return
     wall = S.jit(S.PAL[tp][rs.randrange(len(S.PAL[tp]))], rs, 6)
     n = len(P)
     area2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n))
@@ -170,6 +260,7 @@ def main():
     mapf = np.load('build/map_rgb.npy', mmap_mode='r'); H, W = mapf.shape[:2]
     crownf = np.load('build/crown.npy', mmap_mode='r')
     md = json.load(open('build/mapdata.json', encoding='utf-8'))
+    surff = np.load('build/surf.npy', mmap_mode='r')
     shops_all = [(s['x'], s['y'], s['name']) for s in md['shops']]
     t0 = time.time()
     BL = load_buildings()
@@ -182,7 +273,7 @@ def main():
     jobs = tile_jobs(W, H, lim)
     for k, (tx, ty) in enumerate(jobs):
         t1 = time.time()
-        rgb, over = render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H)
+        rgb, over = render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff)
         out[ty:ty + rgb.shape[0], tx:tx + rgb.shape[1]] = rgb
         ov[ty:ty + rgb.shape[0], tx:tx + rgb.shape[1]] = over
         print('  плитка %d/%d (%d,%d) %.1f с' % (k + 1, len(jobs), tx, ty, time.time() - t1), flush=True)

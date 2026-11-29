@@ -630,6 +630,8 @@ def house_tex(w, hp, Lm, st, rs, door, floors=1):
     wall = st['wall']
     T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
     yy, xx = np.mgrid[0:hp, 0:w]
+    if st['mat'] in ('wood', 'prof'):                                # дошки / профнастил: вертикальні смуги
+        T[:, ::2] = dark(wall, 0.86)
     if st['mat'] in ('brick', 'silicate'):
         mortar = ((yy % 2) == 0) | (((xx + 2 * ((yy // 2) % 2)) % 4) == 0)
         T[mortar] = dark(wall, 0.86 if st['mat'] == 'brick' else 0.93)
@@ -637,7 +639,7 @@ def house_tex(w, hp, Lm, st, rs, door, floors=1):
     if hp > 4: T[0, :] = dark(wall, 0.62)                              # тінь під стріхою
     fh = hp // floors
     nwin = int(Lm / 4.2) if Lm >= 3.5 else 0
-    if w < 5: nwin = 0
+    if w < 5 or st.get('nowin'): nwin = 0
     ww = 3
     slots = [(j + 0.5) / max(nwin, 1) for j in range(nwin)]
     dslot = None
@@ -702,15 +704,24 @@ def _outward(pts3, c3):
     return n
 
 
-def draw_house(canvas, P, rb, rs, floors=1, roof_col=None):
-    """хата в 3/4. P — контур (локальні пікс), rb — колір даху з карти. Повертає висоту гребеня (пікс екрана)."""
+SHED_WALLS = [((150, 120, 88), 'wood', 3), ((132, 138, 142), 'prof', 2), ((166, 94, 70), 'brick', 2), ((214, 212, 204), 'silicate', 2), ((200, 198, 190), 'plaster', 2)]
+
+
+def draw_house(canvas, P, rb, rs, floors=1, roof_col=None, shed=False):
+    """хата в 3/4. P — контур (локальні пікс), rb — колір даху з карти. Повертає висоту гребеня (пікс екрана).
+    shed=True — сарай / літня кухня у дворі: нижчий, без вікон і комина, пологий двосхилий дах."""
     st = house_style(rs)
+    if shed:
+        col, mat, _ = _pick(rs, SHED_WALLS)
+        st.update(wall=jit(col, rs, 6), mat=mat, trim=None, roof='gable', pitch=np.radians(12 + rs.random() * 8),
+                  chimney=False, wood_gable=mat == 'wood', dish=False, nowin=True)
     area = abs(cv2.contourArea(P))
     (cx, cy), (rw, rh), ang = cv2.minAreaRect(P)
     fill = area / max(rw * rh, 1)
-    hw = (3.5 if floors == 1 else 6.4) / MPP              # стіни трохи вищі за справжні — щоб фасад читався                           # висота стін, пікс карти (z)
+    hw = (3.5 if floors == 1 else 6.4) / MPP              # стіни трохи вищі за справжні — щоб фасад читався
+    if shed: hw = 2.5 / MPP                           # висота стін, пікс карти (z)
     base = np.array(rb, np.float32)
-    if fill < 0.8 or min(rw, rh) * MPP < 3:                            # складний контур — стіни + плаский дах
+    if fill < 0.8 or min(rw, rh) * MPP < (1.5 if shed else 3):                            # складний контур — стіни + плаский дах
         hp = int(round(hw * KV))
         n = len(P); a2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n)); sg = 1 if a2 > 0 else -1
         for k in range(n):
@@ -784,7 +795,7 @@ def draw_house(canvas, P, rb, rs, floors=1, roof_col=None):
     rc = tuple(int(c) for c in np.clip(rcol * 1.18, 0, 255))
     pr0, pr1 = np.round(_proj(r3[0])).astype(int), np.round(_proj(r3[1])).astype(int)
     if rh_ > 0.5: cv2.line(canvas, tuple(pr0), tuple(pr1), rc, 1)
-    if st['chimney'] and L * MPP > 6:                                  # комин біля гребеня
+    if st['chimney'] and L * MPP > 6 and not shed:                                  # комин біля гребеня
         t_ = 0.3 + rs.random() * 0.4
         q = np.array(_proj(r3[0] * (1 - t_) + r3[1] * t_)) + np.array(_proj((0, 0, 0))) * 0
         qx, qy = int(round(q[0] + v[0] * 2)), int(round(q[1] + v[1] * 2))
@@ -792,3 +803,71 @@ def draw_house(canvas, P, rb, rs, floors=1, roof_col=None):
         y0_, y1_ = max(0, qy - 4), max(0, min(H, qy + 1))
         if 0 <= qx < W - 2: canvas[y0_:y1_, qx:qx + 2] = ch_; canvas[y0_:y0_ + 1, qx:qx + 2] = (60, 56, 54); canvas[y0_ + 1:y1_, qx + 1] = dark(ch_, 0.8)
     return int(round(zt * KV))
+
+
+# ================================================================ паркани (29.11.2026)
+# Лінії ділянок з карти (build/fences.json) піднімаються стінкою: з боку вулиці — профнастил / цегляні стовпчики /
+# камінь, ~2 м, з воротами й хвірткою; між сусідами — сітка-рабиця на стовпчиках, ~1,5 м.
+F_STREET = [('prof', (64, 112, 76), 4), ('prof', (112, 74, 54), 4), ('prof', (146, 66, 54), 2), ('prof', (124, 130, 136), 2),
+            ('brick', (112, 74, 54), 3), ('brick', (70, 72, 78), 2), ('stone', (150, 70, 56), 1), ('wood', (138, 104, 70), 2)]
+FENCE_H, MESH_H = 2.2, 1.5
+
+
+def fence_style(rs):
+    kind, col, _ = _pick(rs, F_STREET)
+    return dict(kind=kind, col=jit(col, rs, 6), pillar=jit((166, 92, 68), rs, 8) if rs.random() < 0.7 else jit((210, 200, 180), rs, 6),
+                gate=(64, 66, 70) if rs.random() < 0.5 else dark(col, 0.75))
+
+
+def _quad(canvas, a, c, hp, col, pattern=None):
+    """вертикальна смуга від лінії a->c на землі вгору на hp пікс (екран)"""
+    Q = np.array([a, c, (c[0], c[1] - hp), (a[0], a[1] - hp)], np.float32)
+    xa, ya = max(0, int(np.floor(Q[:, 0].min())) - 1), max(0, int(np.floor(Q[:, 1].min())) - 1)
+    xb, yb = min(W, int(np.ceil(Q[:, 0].max())) + 2), min(H, int(np.ceil(Q[:, 1].max())) + 2)
+    if xb <= xa or yb <= ya: return
+    m = np.zeros((yb - ya, xb - xa), np.uint8)
+    cv2.fillPoly(m, [np.round((Q - [xa, ya]) * 4).astype(np.int32)], 1, shift=2)
+    m = m.astype(bool)
+    if not m.any(): return
+    cw = canvas[ya:yb, xa:xb]
+    cw[m] = col
+    if pattern == 'prof':
+        xx = np.arange(xa, xb)[None, :] + np.zeros((yb - ya, 1), int)
+        cw[m & (xx % 2 == 0)] = dark(col, 0.82)
+
+
+def draw_fence_piece(canvas, a, c, fs, street, gate=False):
+    """кусок паркану a->c (локальні пікс землі)"""
+    a, c = np.asarray(a, np.float32), np.asarray(c, np.float32)
+    L = np.hypot(*(c - a))
+    if L < 0.5: return
+    if not street:                                                     # сітка: стовпчики + два дроти
+        hp = int(round(zpx(MESH_H)))
+        n = max(1, int(L * MPP / 2.5))
+        for j in range(n + 1):
+            p = a + (c - a) * j / n; X, Y = int(round(p[0])), int(round(p[1]))
+            if 0 <= X < W: canvas[max(0, Y - hp):max(0, min(H, Y)), X] = (96, 100, 98)
+        for dz, k in ((hp, 1.0), (hp // 2, 0.9)):
+            cv2.line(canvas, (int(round(a[0])), int(round(a[1] - dz))), (int(round(c[0])), int(round(c[1] - dz))), dark((170, 176, 172), k), 1)
+        return
+    hp = int(round(zpx(FENCE_H)))
+    kind, col = fs['kind'], fs['col']
+    if abs(c[0] - a[0]) < abs(c[1] - a[1]):                            # паркан уздовж «вертикальної» вулиці: видно торець 2 пікс
+        _quad(canvas, a + [1, 0], c + [1, 0], hp, dark(fs['gate'] if gate else col, 0.78))
+    if gate:                                                           # ворота: темніші, з рамкою
+        _quad(canvas, a, c, hp, fs['gate'], 'prof')
+        cv2.line(canvas, (int(round(a[0])), int(round(a[1] - hp))), (int(round(c[0])), int(round(c[1] - hp))), dark(fs['gate'], 0.6), 1)
+        return
+    if kind == 'stone':
+        _quad(canvas, a, c, hp, (122, 118, 110))
+        _quad(canvas, a, c, hp // 2, (98, 96, 92))
+    elif kind == 'wood':
+        _quad(canvas, a, c, hp, col, 'prof')
+    else:
+        _quad(canvas, a, c, hp, col, 'prof')
+    cv2.line(canvas, (int(round(a[0])), int(round(a[1] - hp))), (int(round(c[0])), int(round(c[1] - hp))), dark(col, 1.2), 1)
+    if kind in ('brick', 'stone'):                                     # цегляні стовпчики через ~2,5 м
+        n = max(1, int(round(L * MPP / 2.5)))
+        for j in range(n + 1):
+            p = a + (c - a) * j / n; X, Y = int(round(p[0])), int(round(p[1]))
+            if 0 <= X < W - 1: canvas[max(0, Y - hp - 1):max(0, min(H, Y)), X:X + 2] = fs['pillar']; canvas[max(0, Y - hp - 1), X:X + 2] = dark(fs['pillar'], 1.2)
