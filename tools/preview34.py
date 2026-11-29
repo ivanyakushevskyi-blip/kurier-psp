@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import city34 as C
 X, Y, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 hw, hh, sc = (int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])) if len(sys.argv) > 6 else (450, 300, 2)
-mapf = np.load('build/map_rgb.npy', mmap_mode='r'); H, W = mapf.shape[:2]
+mapf = C.load_ground(); H, W = mapf.shape[:2]
 crownf = np.load('build/crown.npy', mmap_mode='r')
 md = json.load(open('build/mapdata.json', encoding='utf-8'))
 shops = [(s['x'], s['y'], s['name']) for s in md['shops']]

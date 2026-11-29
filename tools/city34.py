@@ -19,6 +19,89 @@ KIOSK_M2 = 30.0
 
 
 ROADS, FEN = [], []
+TREES = None                                   # (N,4): x, y, rr, kind-код — з build/trees.json, відсортовані за x
+TKIND = 'gyco'
+_TSPR = {}
+TRUNK_M = 2.4                                  # висота стовбура до низу крони, м
+
+
+def load_trees():
+    global TREES
+    t = json.load(open('build/trees.json'))
+    TREES = np.array([[x, y, r, TKIND.index(k)] for x, y, r, k in t], np.float32)
+    TREES = TREES[np.argsort(TREES[:, 0])]
+
+
+def tree_sprite(rr, kind, var):
+    """крона-спрайт (колір, покриття) тим самим малюванням, що й на карті (citydraw._tree_v3), + об'єм: низ темніший"""
+    key = (int(round(rr)), kind, var)
+    if key in _TSPR: return _TSPR[key]
+    rr = key[0]; ss = 4
+    R = int(np.ceil(rr * 1.2)) + 3; n = 2 * R + 1; c = R * ss + ss // 2
+    rs = random.Random(var * 7919 + rr * 31 + kind)
+    st = rs.getstate()
+    lw = np.zeros((n * ss, n * ss, 3), np.uint8); CD._tree_v3(lw, c, c, rr * ss, TKIND[kind], rs, ss)
+    rs.setstate(st)
+    lb = np.full((n * ss, n * ss, 3), 255, np.uint8); CD._tree_v3(lb, c, c, rr * ss, TKIND[kind], rs, ss)
+    a_f = 1 - (lb.astype(np.float32) - lw.astype(np.float32)).mean(-1) / 255
+    a = cv2.resize(a_f, (n, n), interpolation=cv2.INTER_AREA)
+    col = cv2.resize(lw.astype(np.float32), (n, n), interpolation=cv2.INTER_AREA) / np.maximum(a, 1e-4)[..., None]
+    yy = (np.arange(n, dtype=np.float32) - R) / max(rr, 1)
+    col *= (1.0 - 0.22 * np.clip(yy, 0, 1.2))[:, None, None]          # нижня половина в тіні — крона «кругла»
+    _TSPR[key] = (np.clip(col, 0, 255), np.clip(a, 0, 1), R)
+    return _TSPR[key]
+
+
+def draw_tree(B, x, y, rr, kind):
+    """дерево в 3/4: стовбур від землі (x, y), крона піднята на висоту стовбура + радіус"""
+    Hh, Ww = B.shape[:2]
+    zc = (TRUNK_M / S.MPP + rr * 0.85) * S.KV                              # центр крони над землею, пікс екрана
+    tw = 1 if rr < 14 else 2
+    t0 = int(round(y - zc + rr * 0.5)); X = int(round(x))
+    if 0 <= X < Ww - tw:
+        B[max(0, t0):max(0, min(Hh, int(round(y)) + 1)), X:X + tw] = (74, 56, 40)
+        if 0 <= int(round(y)) < Hh: B[int(round(y)), X:X + tw] = (52, 44, 34)
+    col, a, R = tree_sprite(rr, int(kind), (int(x) * 7 + int(y) * 13) % 8)
+    cx, cy = int(round(x)) - R, int(round(y - zc)) - R
+    n = a.shape[0]
+    ax0, ay0, ax1, ay1 = max(0, cx), max(0, cy), min(Ww, cx + n), min(Hh, cy + n)
+    if ax1 <= ax0 or ay1 <= ay0: return
+    aa = a[ay0 - cy:ay1 - cy, ax0 - cx:ax1 - cx, None]
+    dst = B[ay0:ay1, ax0:ax1].astype(np.float32)
+    B[ay0:ay1, ax0:ax1] = (dst * (1 - aa) + col[ay0 - cy:ay1 - cy, ax0 - cx:ax1 - cx] * aa).astype(np.uint8)
+
+
+def load_ground():
+    """земля без дерев (tools/ground.py); якщо її немає — карта, а під кронами домальовується"""
+    if os.path.exists('build/ground_rgb.npy'):
+        S.GROUND_OK = True; return np.load('build/ground_rgb.npy', mmap_mode='r')
+    S.GROUND_OK = False; return np.load('build/map_rgb.npy', mmap_mode='r')
+
+
+def ground_without_crowns(B, crownc):
+    """на карті крони намальовані «згори» — під ними земля невідома: домальовуємо з околиці (на 1/4) і притіняємо"""
+    if not crownc.any(): return
+    cm = cv2.dilate(crownc.astype(np.uint8), np.ones((3, 3), np.uint8))
+    h, w = cm.shape
+    sb = cv2.resize(B, (max(1, w // 4), max(1, h // 4)), interpolation=cv2.INTER_AREA)
+    sm = cv2.resize(cm, (sb.shape[1], sb.shape[0]), interpolation=cv2.INTER_AREA)
+    sm = cv2.dilate((sm > 0).astype(np.uint8), np.ones((3, 3), np.uint8))
+    fill = cv2.inpaint(sb, sm, 3, cv2.INPAINT_TELEA)
+    up = cv2.resize(fill, (w, h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+    noise = (np.random.default_rng(h * 31 + w).random((h, w)) - 0.5)[..., None] * 10
+    m = cm > 0
+    B[m] = np.clip(up[m] + noise[m] * 0.6, 0, 255).astype(np.uint8)
+
+
+def tree_shadows(B, trees_local):
+    """м'які тіні дерев на землі: коло під кроною, зсунуте за сонцем (праворуч), розмите"""
+    if not trees_local: return
+    h, w = B.shape[:2]
+    sh = np.zeros((h, w), np.float32)
+    for x, y, rr, k in trees_local:
+        cv2.circle(sh, (int(round(x + rr * 0.45)), int(round(y + 1))), int(rr * 0.85), 1.0, -1, cv2.LINE_AA)
+    sh = cv2.GaussianBlur(np.minimum(sh, 1), (0, 0), 2.5)
+    B[:] = (B.astype(np.float32) * (1 - 0.36 * sh[..., None])).astype(np.uint8)
 
 
 def load_roads_fences(D):
@@ -36,7 +119,7 @@ def load_roads_fences(D):
 
 def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
-    load_roads_fences(D)
+    load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
     for src, lst in (('osm', D['B']), ('sat', D['SAT'])):
@@ -72,6 +155,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     S.setup(cx0, cy0, cw, ch, mapc, shops)
     B = mapc.copy()
     ZB = np.full((ch, cw), -1e9, np.float32)
+    if not S.GROUND_OK: ground_without_crowns(B, crownc)
     # будинки, що можуть торкнутися полотна (фасад угору до ~MB пікс, тінь праворуч до ~ML)
     sel = [o for o in BL if o['bb'][2] >= cx0 - 4 and o['bb'][0] <= cx1 + 4 and o['bb'][3] >= cy0 - 4 and o['bb'][1] <= cy1 + 4]
     # дороги -> відстань до дороги (пікс)
@@ -135,8 +219,22 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     bmd = cv2.dilate(bm, np.ones((9, 9), np.uint8))
     items = [(o['P'][:, 1].max(), 0, o) for o in blist]
     items += fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist)
+    i0, i1 = np.searchsorted(TREES[:, 0], cx0 - 40), np.searchsorted(TREES[:, 0], cx1 + 40)
+    tl_ = [(x - cx0, y - cy0, rr, k) for x, y, rr, k in TREES[i0:i1] if cy0 - 40 <= y <= cy1 + 80]
+    tree_shadows(B, tl_)
+    items += [(t[1], 2, t) for t in tl_]
     # будинки й паркани від дальніх (північ) до ближніх
     for base_y, kind, o in sorted(items, key=lambda z: z[0]):
+        if kind == 2:
+            x, y, rr, k = o
+            xa, ya = max(0, int(x - rr * 1.3) - 4), max(0, int(y - rr * 3.2) - 4)
+            xb, yb = min(cw, int(x + rr * 1.3) + 4), min(ch, int(y) + 2)
+            if xb <= xa or yb <= ya: continue
+            B0 = B[ya:yb, xa:xb].copy()
+            draw_tree(B, x, y, rr, k)
+            ch_ = (B[ya:yb, xa:xb] != B0).any(2)
+            ZB[ya:yb, xa:xb][ch_] = base_y
+            continue
         if kind == 1:
             p0, p1, fs, street, gate = o
             P2 = np.array([p0, p1])
@@ -155,10 +253,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         ch_ = (B[ya:yb, xa:xb] != B0).any(2)
         ZB[ya:yb, xa:xb][ch_] = base_y
     # крони з карти: поверх будинків північніше, під тими, що південніше
-    yy = np.arange(ch, dtype=np.float32)[:, None] + 4
-    cm = crownc & (ZB < yy)
-    B[cm] = mapc[cm]
-    over = (ZB > -1e8) | cm
+    over = ZB > -1e8
     oy, ox = ty - cy0, tx - cx0
     tw, th = min(T, W - tx), min(T, H - ty)
     return B[oy:oy + th, ox:ox + tw], over[oy:oy + th, ox:ox + tw]
@@ -179,7 +274,7 @@ def fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist):
     k_ = int(4 / S.MPP) | 1
     nos = cv2.dilate(side, np.ones((k_, k_), np.uint8)) == 0                     # вулиця без тротуару — паркан біля краю дороги
     edge = (((cv2.dilate(side, np.ones((3, 3), np.uint8)) > 0) & (side == 0) & (rdist > 0)) | (nos & (rdist >= 3) & (rdist < 4.5))) \
-        & (rdist < 14 / S.MPP) & (hd < 22 / S.MPP) & (bmd == 0) & ~crownc
+        & (rdist < 14 / S.MPP) & (hd < 22 / S.MPP) & (bmd == 0)
     if not edge.any(): return []
     HC = np.array([o['P'].mean(0) for o in hs], np.float32)
     cnts, _ = cv2.findContours(edge.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
@@ -257,7 +352,7 @@ def draw_building(B, o):
 
 def main():
     lim = [int(v) for v in sys.argv[1:5]] if len(sys.argv) >= 5 else None
-    mapf = np.load('build/map_rgb.npy', mmap_mode='r'); H, W = mapf.shape[:2]
+    mapf = load_ground(); H, W = mapf.shape[:2]
     crownf = np.load('build/crown.npy', mmap_mode='r')
     md = json.load(open('build/mapdata.json', encoding='utf-8'))
     surff = np.load('build/surf.npy', mmap_mode='r')
