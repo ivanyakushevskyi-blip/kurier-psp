@@ -102,13 +102,14 @@ textarea { min-height: 80px; resize: vertical; }
   <div class="bar">
     <div class="brand">Проскурів Експрес<small>редактор карти</small></div>
     <div class="search"><input id="q" type="search" placeholder="Адреса або назва будівлі" autocomplete="off"><div class="results" id="res" hidden></div></div>
+    <div class="row" role="group" aria-label="Вигляд карти"><button class="btn on" id="m34" type="button">3/4</button><button class="btn" id="mTop" type="button">Згори</button></div>
     <button class="btn" id="pinBtn" type="button">+ Позначка на карті</button>
   </div>
   <div class="mapwrap">
     <div id="map"></div>
     <div class="hint" id="hint" hidden>Торкніться місця на карті для позначки</div>
     <div class="legend">
-      <div><i style="border-color:#ffffff;background:transparent"></i>будівля (натисніть)</div>
+      <div><i style="border-color:#ffffff;background:transparent"></i>будівля (натисніть; у «Згори» — з контуром)</div>
       <div><i style="border-color:#e04b3a;border-style:dashed"></i>кіоск — генератор прибере</div>
       <div><i style="border-color:#f0a030;background:#f0a03055"></i>є нова позначка</div>
       <div><i style="border-color:#3aa66a;background:#3aa66a55"></i>зроблено</div>
@@ -129,6 +130,8 @@ const SRCN = { osm: 'контур з OpenStreetMap', ms: 'контур Microsoft
 let META = null, BLD = [], GRID = new Map(), GC = 512, byId = new Map();
 let notes = [], db = null, assets = null, user = null, myId = null, canWrite = true;
 let sel = null, selLayer = null, pinMode = false, draft = null, view = 'list', filter = 'new';
+let MODE = '34', tilesL = null, ovL = null;   // 3/4 — те, що намалював генератор; «згори» — план
+const shape = b => (MODE === '34' && b[10]) ? b[10] : b[3];
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -144,15 +147,16 @@ async function boot() {
   try {
     META = await (await fetch('meta.json')).json();
     const bounds = [[0, 0], [META.H, META.W]];
-    L.imageOverlay('overview.jpg', bounds, { pane: 'ov' }).addTo(map);
-    const tiles = L.tileLayer('t/{x}_{y}.jpg', { tileSize: 1024, minNativeZoom: -1, maxNativeZoom: -1, minZoom: -2.5, maxZoom: 0, bounds, noWrap: true, keepBuffer: 1 });
+    ovL = L.imageOverlay('overview34.jpg', bounds, { pane: 'ov' }).addTo(map);
+    const tiles = tilesL = L.tileLayer('t34/{x}_{y}.jpg', { tileSize: 1024, minNativeZoom: -1, maxNativeZoom: -1, minZoom: -2.5, maxZoom: 0, bounds, noWrap: true, keepBuffer: 1 });
     tiles.addTo(map);
     map.setMaxBounds(L.latLngBounds(bounds).pad(0.1));
     map.setView([11600, 12300], -2);
     BLD = await (await fetch('buildings.json')).json();
     for (const b of BLD) {
       byId.set(String(b[0]), b);
-      const p = b[3]; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      const p = b[10] || b[3]; let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      b.by = -1e9; for (let i = 1; i < b[3].length; i += 2) b.by = Math.max(b.by, b[3][i]);
       for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); }
       b.bb = [x0, y0, x1, y1];
       for (let gx = Math.floor(x0 / GC); gx <= Math.floor(x1 / GC); gx++) for (let gy = Math.floor(y0 / GC); gy <= Math.floor(y1 / GC); gy++) {
@@ -175,7 +179,9 @@ const BldGrid = L.GridLayer.extend({
       for (const b of GRID.get(gx + ',' + gy) || []) {
         if (seen.has(b[0])) continue; seen.add(b[0]);
         const bb = b.bb; if (bb[2] < ux0 || bb[0] > ux1 || bb[3] < uy0 || bb[1] > uy1) continue;
-        const st = noteState.get(String(b[0])), p = b[3];
+        const st = noteState.get(String(b[0])), kiosk = b[5] === 'kiosk';
+        if (MODE === '34' && !st && !kiosk) continue;            // у 3/4 будинки й так видно; контур — лише позначеним і кіоскам
+        const p = kiosk ? b[3] : shape(b);
         g.beginPath();
         for (let i = 0; i < p.length; i += 2) { const X = (p[i] - ux0) * s, Y = (p[i + 1] - uy0) * s; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }
         g.closePath();
@@ -202,7 +208,9 @@ function inPoly(x, y, p) {
 function findBld(x, y) {
   let best = null;
   for (const b of GRID.get(Math.floor(x / GC) + ',' + Math.floor(y / GC)) || [])
-    if (x >= b.bb[0] && x <= b.bb[2] && y >= b.bb[1] && y <= b.bb[3] && inPoly(x, y, b[3])) { if (!best || b[7] < best[7]) best = b; }
+    if (x >= b.bb[0] && x <= b.bb[2] && y >= b.bb[1] && y <= b.bb[3] && inPoly(x, y, shape(b))) {
+      if (MODE === '34') { if (!best || b.by > best.by) best = b; }      // у 3/4 попереду той, у кого низ нижче
+      else if (!best || b[7] < best[7]) best = b; }
   return best;
 }
 
@@ -228,11 +236,18 @@ map.on('click', e => {
 });
 function setPin(on) { pinMode = on; $('#pinBtn').classList.toggle('on', on); $('#hint').hidden = !on; map.getContainer().classList.toggle('leaflet-crosshair', on); }
 $('#pinBtn').onclick = () => setPin(!pinMode);
+function setMode(m) {
+  MODE = m; $('#m34').classList.toggle('on', m === '34'); $('#mTop').classList.toggle('on', m === 'top');
+  if (tilesL) tilesL.setUrl(m === '34' ? 't34/{x}_{y}.jpg' : 't/{x}_{y}.jpg');
+  if (ovL) ovL.setUrl(m === '34' ? 'overview34.jpg' : 'overview.jpg');
+  bldL.redraw(); if (sel) highlight(sel);
+}
+$('#m34').onclick = () => setMode('34'); $('#mTop').onclick = () => setMode('top');
 
 function highlight(b) {
   if (selLayer) { selLayer.remove(); selLayer = null; }
   if (!b) return;
-  const p = b[3], ll = []; for (let i = 0; i < p.length; i += 2) ll.push([p[i + 1], p[i]]);
+  const p = shape(b), ll = []; for (let i = 0; i < p.length; i += 2) ll.push([p[i + 1], p[i]]);
   selLayer = L.polygon(ll, { color: '#d9542b', weight: 3, fill: false, interactive: false }).addTo(map);
 }
 
