@@ -12,6 +12,7 @@ from numpy.lib.format import open_memmap
 sys.path.insert(0, os.path.dirname(__file__))
 import citydraw as CD
 import style34 as S
+import tree34 as T34
 
 T = 1024
 ML, MR, MT, MB = 90, 16, 16, 200          # запас: тінь праворуч, фасади ростуть угору (будинки знизу плитки)
@@ -53,18 +54,12 @@ def tree_sprite(rr, kind, var):
 
 
 def draw_tree(B, x, y, rr, kind):
-    """дерево в 3/4: стовбур від землі (x, y), крона піднята на висоту стовбура + радіус"""
+    """дерево в 3/4 (tools/tree34.py): спрайт з об'ємом, якір — основа стовбура (x, y)"""
     Hh, Ww = B.shape[:2]
-    zc = (TRUNK_M / S.MPP + rr * 0.85) * S.KV                              # центр крони над землею, пікс екрана
-    tw = 1 if rr < 14 else 2
-    t0 = int(round(y - zc + rr * 0.5)); X = int(round(x))
-    if 0 <= X < Ww - tw:
-        B[max(0, t0):max(0, min(Hh, int(round(y)) + 1)), X:X + tw] = (74, 56, 40)
-        if 0 <= int(round(y)) < Hh: B[int(round(y)), X:X + tw] = (52, 44, 34)
-    col, a, R = tree_sprite(rr, int(kind), (int(x) * 7 + int(y) * 13) % 8)
-    cx, cy = int(round(x)) - R, int(round(y - zc)) - R
-    n = a.shape[0]
-    ax0, ay0, ax1, ay1 = max(0, cx), max(0, cy), min(Ww, cx + n), min(Hh, cy + n)
+    col, a, ox, oy = T34.sprite(rr, TKIND[int(kind)], (int(x) * 7 + int(y) * 13) % 8)
+    cx, cy = int(round(x)) - ox, int(round(y)) - oy
+    h, w = a.shape
+    ax0, ay0, ax1, ay1 = max(0, cx), max(0, cy), min(Ww, cx + w), min(Hh, cy + h)
     if ax1 <= ax0 or ay1 <= ay0: return
     aa = a[ay0 - cy:ay1 - cy, ax0 - cx:ax1 - cx, None]
     dst = B[ay0:ay1, ax0:ax1].astype(np.float32)
@@ -227,8 +222,8 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     for base_y, kind, o in sorted(items, key=lambda z: z[0]):
         if kind == 2:
             x, y, rr, k = o
-            xa, ya = max(0, int(x - rr * 1.3) - 4), max(0, int(y - rr * 3.2) - 4)
-            xb, yb = min(cw, int(x + rr * 1.3) + 4), min(ch, int(y) + 2)
+            xa, ya = max(0, int(x - rr) - 6), max(0, int(y - rr * 3.4) - 12)
+            xb, yb = min(cw, int(x + rr) + 6), min(ch, int(y + rr * 0.8) + 4)
             if xb <= xa or yb <= ya: continue
             B0 = B[ya:yb, xa:xb].copy()
             draw_tree(B, x, y, rr, k)
