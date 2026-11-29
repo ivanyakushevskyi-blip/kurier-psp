@@ -71,6 +71,10 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
         tp = S.btype(o['b'], floors, o['a'])
         if tp == 'shed': floors = 1
         if tp == 'canopy': floors = 2
+        if tp == 'house':                                              # хата: 1 поверх, 2 — лише за OSM або високою тінню
+            hs_ = o['b'].get('h_src')
+            two = (hs_ == 'osm' and h >= 6) or (hs_ in ('shadow', None) and 7.5 <= h <= 12) or (o['src'] == 'sat' and h >= 7.5)
+            floors = 2 if two else 1
         lm = None
         for lx_, ly_, lk in S.LMK:
             if lk == 'tower': continue
@@ -79,7 +83,9 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H):
         if lm == 'mall': floors = 6
         if lm == 'depot': floors = 4
         seed = int(o['bb'][0] * 7 + o['bb'][1] * 13)                    # стабільне «випадкове» для будинку між плитками
-        blist.append(dict(i=seed, b=o['b'], P=P.astype(np.float32), rb=rb, floors=floors, tp=tp, hp=floors * S.FLOOR, lm=lm))
+        hp = floors * S.FLOOR
+        if tp == 'house' and not lm: hp = int(S.zpx(3.2 * floors + 2.5))           # стіни + схилий дах
+        blist.append(dict(i=seed, b=o['b'], P=P.astype(np.float32), rb=rb, floors=floors, tp=tp, hp=hp, lm=lm))
     if kmask.any():
         km = cv2.dilate(kmask, np.ones((5, 5), np.uint8))
         B = cv2.inpaint(B, km, 4, cv2.INPAINT_TELEA)
@@ -123,6 +129,8 @@ def draw_building(B, o):
         S.draw_tower(B, cx_, cy_, 0.0, o['ang'], np.sqrt(abs(cv2.contourArea(Pc)))); return
     P, floors, tp, hp = o['P'], o['floors'], o['tp'], o['hp']
     rs = random.Random(o['i'])
+    if tp == 'house' and not o.get('lm') and os.environ.get('OLDHOUSE') != '1':
+        S.draw_house(B, P, o['rb'], rs, floors); return
     wall = S.jit(S.PAL[tp][rs.randrange(len(S.PAL[tp]))], rs, 6)
     n = len(P)
     area2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n))

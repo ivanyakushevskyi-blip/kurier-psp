@@ -594,3 +594,201 @@ def draw_montblanc(canvas, Pp):
     cv2.fillPoly(canvas, [top], (226, 228, 228)); cv2.polylines(canvas, [top], True, (150, 154, 156), 1)
     t0 = top.mean(0).astype(int); cv2.rectangle(canvas, (t0[0] - 3, t0[1] - 6), (t0[0] + 3, t0[1]), (200, 202, 204), -1)   # машинне відділення
     cv2.rectangle(canvas, (t0[0] - 3, t0[1] - 6), (t0[0] + 3, t0[1]), (150, 154, 156), 1)
+
+
+# ================================================================ приватний сектор (29.11.2026)
+# Хата: 1 поверх (2 — лише якщо так у OSM або висока за тінню), справжній схилий дах (вальмовий або двосхилий)
+# з колором з карти, мало вікон (одне на ~4 м стіни), різні стіни (тинк, цегла, силікат), лиштви, двері, комин.
+# Прямокутні хати (більшість) — точна геометрія через minAreaRect; складні контури — стіни + плаский дах.
+H_WALLS = [((238, 236, 228), 'plaster', 4), ((204, 206, 202), 'plaster', 3), ((226, 204, 150), 'plaster', 2),
+           ((214, 222, 206), 'plaster', 1), ((236, 222, 196), 'plaster', 2), ((166, 94, 70), 'brick', 3),
+           ((206, 168, 118), 'brick', 1), ((224, 222, 212), 'silicate', 2)]
+H_TRIMS = [None, None, None, (244, 244, 240), (66, 106, 156), (58, 116, 86), (118, 78, 50)]
+H_DOOR = [(110, 74, 50), (84, 88, 92), (128, 96, 66), (70, 62, 56)]
+LIGHT = np.array([-0.55, -0.25, 0.8]); LIGHT = LIGHT / np.linalg.norm(LIGHT)
+VIEW = np.array([0.0, KV, 1.0]); VIEW = VIEW / np.linalg.norm(VIEW)          # напрям на камеру (південь і вгору)
+
+
+def _pick(rs, items):
+    tot = sum(w for *_, w in items); r = rs.random() * tot
+    for it in items:
+        r -= it[-1]
+        if r <= 0: return it
+    return items[-1]
+
+
+def house_style(rs):
+    col, mat, _ = _pick(rs, H_WALLS)
+    return dict(wall=jit(col, rs, 6), mat=mat, trim=H_TRIMS[rs.randrange(len(H_TRIMS))] if mat == 'plaster' else None,
+                door=H_DOOR[rs.randrange(len(H_DOOR))], roof='hip' if rs.random() < 0.55 else 'gable',
+                pitch=np.radians(20 + rs.random() * 12), chimney=rs.random() < 0.7, wood_gable=rs.random() < 0.3,
+                dish=rs.random() < 0.18)
+
+
+def house_tex(w, hp, Lm, st, rs, door, floors=1):
+    """стіна хати w×hp пікс: матеріал, цоколь, 1 вікно на ~4 м, лиштви, двері"""
+    wall = st['wall']
+    T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
+    yy, xx = np.mgrid[0:hp, 0:w]
+    if st['mat'] in ('brick', 'silicate'):
+        mortar = ((yy % 2) == 0) | (((xx + 2 * ((yy // 2) % 2)) % 4) == 0)
+        T[mortar] = dark(wall, 0.86 if st['mat'] == 'brick' else 0.93)
+    T[hp - 1, :] = (112, 110, 104)                                     # цоколь
+    if hp > 4: T[0, :] = dark(wall, 0.62)                              # тінь під стріхою
+    fh = hp // floors
+    nwin = int(Lm / 4.2) if Lm >= 3.5 else 0
+    if w < 5: nwin = 0
+    ww = 3
+    slots = [(j + 0.5) / max(nwin, 1) for j in range(nwin)]
+    dslot = None
+    if door and w >= 8:                                                # двері — між вікнами або збоку
+        dslot = rs.choice([0.12, 0.88]) if nwin <= 1 else rs.random() * 0.8 + 0.1
+    for f in range(floors):
+        yb = hp - f * fh
+        for s in slots:
+            xc = int(s * w + rs.randint(-1, 1)); xa = xc - ww // 2
+            if dslot is not None and f == 0 and abs(xc - dslot * w) < ww + 3: continue
+            if xa < 1 or xa + ww > w - 1: continue
+            wy0, wy1 = yb - fh + 2, yb - 2
+            if wy1 - wy0 < 1: wy0 = wy1 - 1
+            fr = st['trim'] or (240, 240, 236)
+            T[wy0 - 1:wy1 + 1, xa - 1:xa + ww + 1] = fr                 # рама / лиштва
+            T[wy0:wy1, xa:xa + ww] = GLASS
+            T[wy0, xa] = GLASS_HI
+    if dslot is not None:
+        xd = int(dslot * w)
+        T[max(1, hp - 5):hp - 1, max(0, xd - 1):xd + 1] = st['door']
+        T[max(0, hp - 6), max(0, xd - 2):xd + 2] = dark(wall, 0.6)        # козирок
+    if st.get('dish') and w > 10 and hp > 5:                           # супутникова тарілка
+        xs_ = int(w * 0.8); T[1:3, xs_:xs_ + 2] = (214, 214, 210)
+    return T
+
+
+def _proj(p):                                                         # 3D (x, y, z пікс висоти) -> екран
+    return (p[0], p[1] - p[2] * KV)
+
+
+def _face(canvas, pts3, col, stripes=None, edge=None):
+    P = np.array([_proj(p) for p in pts3], np.float32)
+    xa, ya = int(np.floor(P[:, 0].min())) - 1, int(np.floor(P[:, 1].min())) - 1
+    xb, yb = int(np.ceil(P[:, 0].max())) + 2, int(np.ceil(P[:, 1].max())) + 2
+    xa, ya, xb, yb = max(0, xa), max(0, ya), min(W, xb), min(H, yb)
+    if xb <= xa or yb <= ya: return
+    m = np.zeros((yb - ya, xb - xa), np.uint8)
+    cv2.fillPoly(m, [np.round((P - [xa, ya]) * 4).astype(np.int32)], 1, shift=2)
+    m = m.astype(bool)
+    if not m.any(): return
+    cw = canvas[ya:yb, xa:xb]
+    cw[m] = col
+    if stripes is not None:                                            # ряди шиферу / черепиці паралельно стрісі
+        o, nrm, per, k = stripes
+        yy, xx = np.mgrid[ya:yb, xa:xb]
+        s = (xx - o[0]) * nrm[0] + (yy - o[1]) * nrm[1]
+        st = m & ((np.floor(s) % per) == 0)
+        cw[st] = dark(col, k)
+    if edge is not None:
+        a, b = edge
+        cv2.line(canvas, tuple(np.round(_proj(a)).astype(int)), tuple(np.round(_proj(b)).astype(int)), dark(col, 0.55), 1)
+
+
+def _shade(n):
+    return 0.7 + 0.42 * max(0.0, float(np.dot(n, LIGHT)))
+
+
+def _outward(pts3, c3):
+    a, b, c = (np.array(p, np.float64) for p in pts3[:3])
+    n = np.cross(b - a, c - a); n /= (np.linalg.norm(n) + 1e-9)
+    if np.dot(n, np.mean(np.array(pts3, np.float64), 0) - c3) < 0: n = -n
+    return n
+
+
+def draw_house(canvas, P, rb, rs, floors=1, roof_col=None):
+    """хата в 3/4. P — контур (локальні пікс), rb — колір даху з карти. Повертає висоту гребеня (пікс екрана)."""
+    st = house_style(rs)
+    area = abs(cv2.contourArea(P))
+    (cx, cy), (rw, rh), ang = cv2.minAreaRect(P)
+    fill = area / max(rw * rh, 1)
+    hw = (3.5 if floors == 1 else 6.4) / MPP              # стіни трохи вищі за справжні — щоб фасад читався                           # висота стін, пікс карти (z)
+    base = np.array(rb, np.float32)
+    if fill < 0.8 or min(rw, rh) * MPP < 3:                            # складний контур — стіни + плаский дах
+        hp = int(round(hw * KV))
+        n = len(P); a2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n)); sg = 1 if a2 > 0 else -1
+        for k in range(n):
+            a, c = P[k], P[(k + 1) % n]; dx, dy = c[0] - a[0], c[1] - a[1]; L = np.hypot(dx, dy)
+            if L < 1 or -dx * sg <= 0: continue
+            w = int(round(abs(dx)))
+            if w < 1: continue
+            Tx = house_tex(w, hp, L * MPP, st, rs, k == 0, floors)
+            if dx < 0: Tx = Tx[:, ::-1]
+            aa, cc = (a, c) if dx > 0 else (c, a)
+            blit_wall(canvas, aa, cc, Tx, 1.0 if abs(dy) / L < 0.6 else 0.86)
+        draw_roof_flat(canvas, {}, P, rb, dy=hp)
+        return hp
+    box = cv2.boxPoints(((cx, cy), (rw, rh), ang)).astype(np.float64)
+    e0, e1 = box[1] - box[0], box[2] - box[1]
+    if np.hypot(*e0) < np.hypot(*e1): box = np.roll(box, -1, 0); e0, e1 = e1, -e0   # box[0]->box[1] — довга сторона
+    L, Wd = np.hypot(*(box[1] - box[0])), np.hypot(*(box[2] - box[1]))
+    u, v = (box[1] - box[0]) / L, (box[2] - box[1]) / Wd
+    C = box.mean(0)
+    # стіни (лише звернені до камери), текстура в площині стіни
+    hp = int(round(hw * KV))
+    a2 = sum(box[k][0] * box[(k + 1) % 4][1] - box[(k + 1) % 4][0] * box[k][1] for k in range(4)); sg = 1 if a2 > 0 else -1
+    dk = rs.randrange(4)
+    for k in range(4):
+        a, c = box[k], box[(k + 1) % 4]; dx, dy = c[0] - a[0], c[1] - a[1]; Lk = np.hypot(dx, dy)
+        if -dx * sg <= 0: continue
+        w = int(round(abs(dx)))
+        if w < 1: continue
+        Tx = house_tex(w, hp, Lk * MPP, st, rs, k == dk or (dk % 2 == k % 2 and Lk > Wd), floors)
+        if dx < 0: Tx = Tx[:, ::-1]
+        aa, cc = (a, c) if dx > 0 else (c, a)
+        blit_wall(canvas, aa, cc, Tx, 1.0 if abs(dy) / Lk < 0.6 else 0.86)
+    # дах: звис 0,35 м, гребінь уздовж довшої сторони
+    ov = 0.2 / MPP
+    E = [C + (-L / 2 - ov) * u + (-Wd / 2 - ov) * v, C + (L / 2 + ov) * u + (-Wd / 2 - ov) * v,
+         C + (L / 2 + ov) * u + (Wd / 2 + ov) * v, C + (-L / 2 - ov) * u + (Wd / 2 + ov) * v]
+    rise = (Wd / 2) * np.tan(st['pitch'])
+    zt = hw + rise
+    rh_ = (L / 2 - Wd / 2) if st['roof'] == 'hip' else (L / 2 + ov)
+    rh_ = max(0.0, rh_)
+    R0, R1 = C - u * rh_, C + u * rh_
+    e3 = [np.array([p[0], p[1], hw]) for p in E]
+    r3 = [np.array([R0[0], R0[1], zt]), np.array([R1[0], R1[1], zt])]
+    c3 = np.array([C[0], C[1], hw + rise * 0.4])
+    faces = [([e3[0], e3[1], r3[1], r3[0]], 'slope', (0, 1)), ([e3[2], e3[3], r3[0], r3[1]], 'slope', (2, 3))]
+    if st['roof'] == 'hip':
+        faces += [([e3[1], e3[2], r3[1]], 'slope', (1, 2)), ([e3[3], e3[0], r3[0]], 'slope', (3, 0))]
+    else:                                                              # фронтони — вертикальні трикутники стіни
+        g1 = [np.array([*(C + u * L / 2 + s * v * Wd / 2), hw]) for s in (-1, 1)] + [np.array([*(C + u * L / 2), zt])]
+        g0 = [np.array([*(C - u * L / 2 + s * v * Wd / 2), hw]) for s in (1, -1)] + [np.array([*(C - u * L / 2), zt])]
+        faces += [(g1, 'gable', None), (g0, 'gable', None)]
+    rcol = np.array(roof_col if roof_col is not None else base, np.float32)
+    vis = []
+    for pts, kind, ed in faces:
+        n = _outward(pts, c3)
+        if np.dot(n, VIEW) <= 0.02: continue
+        vis.append((pts, kind, ed, n))
+    for pts, kind, ed, n in sorted(vis, key=lambda f: f[0] is None):  # фронтони під схилами (порядок не важливий для опуклого даху)
+        if kind == 'gable':
+            gc = (150, 110, 74) if st['wood_gable'] else st['wall']
+            _face(canvas, pts, dark(gc, _shade(n) * 0.95))
+            Pp = np.array([_proj(p) for p in pts]); mx, my = Pp[:2].mean(0) * 0.5 + Pp[2] * 0.5
+            canvas[int(my):int(my) + 1, int(mx):int(mx) + 1] = (60, 62, 70) if 0 <= int(my) < H and 0 <= int(mx) < W else 0   # горищне віконце
+            continue
+        col = tuple(int(c) for c in np.clip(rcol * _shade(n), 0, 255))
+        a, b = pts[0], pts[1]
+        A, B = np.array(_proj(a)), np.array(_proj(b)); t = (B - A) / (np.linalg.norm(B - A) + 1e-9)
+        nr = np.array([-t[1], t[0]])
+        _face(canvas, pts, col, stripes=(A, nr, 3, 0.93), edge=(a, b))
+    # гребінь і ребра вальм — світла лінія
+    rc = tuple(int(c) for c in np.clip(rcol * 1.18, 0, 255))
+    pr0, pr1 = np.round(_proj(r3[0])).astype(int), np.round(_proj(r3[1])).astype(int)
+    if rh_ > 0.5: cv2.line(canvas, tuple(pr0), tuple(pr1), rc, 1)
+    if st['chimney'] and L * MPP > 6:                                  # комин біля гребеня
+        t_ = 0.3 + rs.random() * 0.4
+        q = np.array(_proj(r3[0] * (1 - t_) + r3[1] * t_)) + np.array(_proj((0, 0, 0))) * 0
+        qx, qy = int(round(q[0] + v[0] * 2)), int(round(q[1] + v[1] * 2))
+        ch_ = (150, 84, 64) if rs.random() < 0.6 else (176, 176, 170)
+        y0_, y1_ = max(0, qy - 4), max(0, min(H, qy + 1))
+        if 0 <= qx < W - 2: canvas[y0_:y1_, qx:qx + 2] = ch_; canvas[y0_:y0_ + 1, qx:qx + 2] = (60, 56, 54); canvas[y0_ + 1:y1_, qx + 1] = dark(ch_, 0.8)
+    return int(round(zt * KV))
