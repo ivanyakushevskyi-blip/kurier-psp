@@ -125,6 +125,7 @@ const TYPES = { house: 'Приватний будинок', old: 'Старий, 
   store: 'Торговий / ТЦ', glass: 'Скляний офіс', shed: 'Гараж / сарай', canopy: 'Навіс (АЗС, ринок)', kiosk: 'Кіоск — прибрати', landmark: 'Пам’ятка — окрема модель' };
 const ACTIONS = { delete: 'Видалити', photo: 'Зробити як на фото', type: 'Інший тип', floors: 'Інша поверховість', keep: 'Залишити (не кіоск)', comment: 'Коментар' };
 const STATUS = { new: 'нова', done: 'зроблено', question: 'питання' };
+const SRCN = { osm: 'контур з OpenStreetMap', ms: 'контур Microsoft (зі супутникових знімків)', manual: 'контур додано вручну' };
 let META = null, BLD = [], GRID = new Map(), GC = 512, byId = new Map();
 let notes = [], db = null, assets = null, user = null, myId = null, canWrite = true;
 let sel = null, selLayer = null, pinMode = false, draft = null, view = 'list', filter = 'new';
@@ -301,7 +302,7 @@ function renderForm() {
   const mine = d.kind === 'building' ? notes.filter(n => n.bid === d.bid) : [];
   const head = d.kind === 'building'
     ? `<div><h2>${esc(b[6] || 'Будівля без адреси')}</h2>
-       <div class="meta"><span class="chip ${b[5] === 'kiosk' ? 'kiosk' : ''}">генератор: ${esc(TYPES[b[5]] || b[5])}</span><span>${b[4]} пов.</span><span>${b[7]} м²</span><span class="tiny">#${esc(b[0])}</span></div></div>`
+       <div class="meta"><span class="chip ${b[5] === 'kiosk' ? 'kiosk' : ''}">генератор: ${esc(TYPES[b[5]] || b[5])}</span><span>${b[4]} пов.</span><span>${b[7]} м²</span><span class="tiny">${esc(SRCN[b[8]] || '')}</span></div></div>`
     : `<div><h2>Нова позначка на місці</h2><div class="meta"><span>x ${d.x}, y ${d.y}</span></div></div>`;
   const acts = d.kind === 'building'
     ? `<div><div class="label">Що зробити</div><div class="acts">${Object.entries(ACTIONS).filter(([k]) => k !== 'keep' || b[5] === 'kiosk' || b[5] === 'shed')

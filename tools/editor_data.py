@@ -31,7 +31,9 @@ def btype(bt, floors, a):
     if floors >= 4: return 'brick'
     return 'old'
 out = []
-for b in D['B']:
+NMAN = len(json.load(open('build/manual_buildings.json'))) if os.path.exists('build/manual_buildings.json') else 0
+SRC = [('osm', b) for b in D['B']] + [('ms' if i < len(D['SAT']) - NMAN else 'manual', b) for i, b in enumerate(D['SAT'])]
+for src, b in SRC:
     q = np.array(b['q'], np.float32) * K
     if q[:, 0].max() < 0 or q[:, 1].max() < 0 or q[:, 0].min() > W or q[:, 1].min() > H: continue
     ap = cv2.approxPolyDP(q.reshape(-1, 1, 2), 1.0, True).reshape(-1, 2)
@@ -41,9 +43,9 @@ for b in D['B']:
     t = b.get('t', {})
     lab = t.get('name') or ((t.get('addr:street', '') + ', ' + t.get('addr:housenumber', '')) if t.get('addr:housenumber') else '')
     cx_, cy_ = int(q[:, 0].mean()), int(q[:, 1].mean())
-    bid = str(b['id']) if b.get('id') is not None else 'c%d_%d' % (cx_, cy_)   # контури MS без id — ключ за центром
+    bid = str(b['id']) if b.get('id') is not None else ('c%d_%d' % (cx_, cy_) if src == 'osm' else '%s%d_%d' % (src[0], cx_, cy_))   # контури MS без id — ключ за центром
     out.append([bid, cx_, cy_, np.round(ap).astype(int).flatten().tolist(), fl,
-                btype(t.get('building', 'yes'), fl, a), lab, int(a)])
+                btype(t.get('building', 'yes'), fl, a), lab, int(a), src])
 with open(os.path.join(OUT, 'buildings.json'), 'w', encoding='utf-8') as f:
     f.write('[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False, separators=(',', ':')) for r in out) + '\n]')
 json.dump({'W': W, 'H': H, 'tile': T, 'nx': nx, 'ny': ny, 'mpp': MPP}, open(os.path.join(OUT, 'meta.json'), 'w'))
