@@ -75,9 +75,10 @@ def btype(b, floors, area_m2):
     if bt in ('house', 'detached', 'semidetached_house', 'terrace') or (floors <= 2 and area_m2 < 220): return 'house'
     if floors >= 6 and bt in ('commercial', 'retail', 'office', 'yes') and area_m2 > 1500: return 'glass'
     asp, long_m = _shape(b, area_m2)
+    short_m = long_m / asp if asp > 0 else 0
     if floors >= 9: return 'brezh'                                     # брежнівка/висотка: секції зі смугами сходових клітин
-    if floors >= 7 and asp >= 2.2: return 'brezh'
-    if 4 <= floors <= 6 and asp >= 2.2 and long_m >= 25: return 'khrush'   # хрущовка: довга смуга з під'їздами
+    if floors >= 7 and asp >= 2.2 and short_m >= 9: return 'brezh'
+    if 4 <= floors <= 6 and asp >= 2.2 and long_m >= 25 and 9 <= short_m <= 16: return 'khrush'   # хрущовка: довга смуга з під'їздами
     if floors >= 4: return 'brick'
     return 'old'
 
