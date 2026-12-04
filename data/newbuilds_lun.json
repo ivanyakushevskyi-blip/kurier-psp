@@ -1,0 +1,14 @@
+{
+ "_source": "lun.ua/new/khmelnytskyi/<slug>, зібрано 2026-12-05; поля з джерела, без вигадок. Колір фасаду — з підписів до фото, де був. Контури в OSM/MBF ще не прив'язані.",
+ "complexes": [
+  {"name":"Space","slug":"space","addr":"Озерна, 20 (Виставка)","dev":"Платінумбуд","houses":2,"floors":15,"tech":"моноліт-каркас","walls":"газоблок/керамоблок","insul":"мінвата","facade":"скляні/світлі, оздоблення не вказано","ceil":2.8,"done":"4кв.2028"},
+  {"name":"Grand Royal","slug":"grand-royal","addr":"П. Мирного, 18/2 (Перший Парковий)","dev":null,"houses":3,"floors":9,"tech":"цегла","insul":"пінопласт+мінвата","facade":"штукатурка, світлий/кремовий/білий"},
+  {"name":"AVILA CITY","slug":"avila-city","addr":"Січових Стрільців, 8б","dev":"Avila Building Group","houses":6,"floors":9,"tech":"цегла","insul":"пінопласт","facade":"колір не вказано","status":"введено 2026"},
+  {"name":"Avila Land","slug":"avila-land","addr":"М. Мазура (Заріччя)","dev":"Avila Building Group","houses":4,"floors":9,"tech":"цегла","insul":"пінопласт+мінвата","facade":"контрастні кольори"},
+  {"name":"Перлина Проскурова-7","slug":"perlyna-proskurova-7","addr":"Я. Мудрого, 15 (Дубово)","dev":"Платінумбуд","houses":1,"sections":3,"floors":9,"tech":"цегла (джерело суперечливе: моноліт)","insul":"мінвата","facade":"цегляний з білими/світлими елементами"},
+  {"name":"Перлина Проскурова-5","slug":"perlyna-proskurova-5","addr":"Старокостянтинівське ш., 5/5","dev":"Платінумбуд","sections":10,"floors":"9–10","tech":"цегла","walls":"газоблок+цегла","insul":"мінвата","facade":"оранжево-білий, різнокольорові"},
+  {"name":"Європейський квартал","slug":"yevropeiskyi","addr":"Озерна, 6/1","houses":"4–6","floors":10,"tech":"цегла","insul":"пінопласт","facade":"світлі, сірі, коричневі тони"},
+  {"name":"Union Park","slug":"union-park","addr":"Старокостянтинівське ш., 2/1г","houses":2,"floors":"4+мансарда","tech":"цегла","insul":"пінопласт","facade":"коричневий дах"},
+  {"name":"Свобода","slug":"svoboda","addr":"Свободи, 12 (Виставка)","houses":1,"sections":2,"floors":16,"tech":"моноліт-каркас","walls":"газобетон","insul":"мінвата, ВЕНТФАСАД","facade":"бежево-коричнева гама"}
+ ]
+}
