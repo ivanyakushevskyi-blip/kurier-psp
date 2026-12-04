@@ -311,7 +311,8 @@ def draw_building(B, o):
         S.draw_house(B, P, o['rb'], rs, floors); return
     if tp == 'yardshed':
         S.draw_house(B, P, o['rb'], rs, 1, shed=True); return
-    wall = S.jit(S.PAL[tp][rs.randrange(len(S.PAL[tp]))], rs, 6)
+    sch = S.panel_scheme(rs, tp) if tp in ('khrush', 'brezh') else None
+    wall = sch['wall'] if sch else S.jit(S.PAL[tp][rs.randrange(len(S.PAL[tp]))], rs, 6)
     n = len(P)
     area2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n))
     sgn = 1 if area2 > 0 else -1
@@ -331,11 +332,11 @@ def draw_building(B, o):
         if w < 1: continue
         shade = 1.0 if ny / L > 0.8 else (0.8 if nx > 0 else 0.92)
         entr = None
-        if q == main_k and tp in ('panel', 'brick', 'old') and floors > 1:
+        if q == main_k and tp in ('panel', 'brick', 'old', 'khrush', 'brezh') and floors > 1:
             ncol = max(1, min(int(round(L * S.MPP / 3.2)), w // 5))
             entr = set(range(ncol // 4, ncol, max(3, ncol // 3))) if ncol >= 3 else {ncol // 2}
         Tx = S.lm_tex(o['lm'], max(w, 1), hp, q == main_k or (o.get('lm') == 'mall' and w > 120), rs) if o.get('lm') else None
-        if Tx is None: Tx = S.wall_tex(tp, max(w, 1), floors, L * S.MPP, rs, wall, shop_col if (shop_here and q == main_k) else None, entr)
+        if Tx is None: Tx = S.wall_tex(tp, max(w, 1), floors, L * S.MPP, rs, wall, shop_col if (shop_here and q == main_k) else None, entr, sch)
         if dx < 0 and not o.get('lm'): Tx = Tx[:, ::-1]
         aa, cc = (a, c) if dx > 0 else (c, a)
         S.blit_wall(B, aa, cc, Tx, shade)

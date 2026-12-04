@@ -74,12 +74,25 @@ def btype(b, floors, area_m2):
     if bt in ('retail', 'commercial', 'supermarket', 'mall') or area_m2 > 3000: return 'store'
     if bt in ('house', 'detached', 'semidetached_house', 'terrace') or (floors <= 2 and area_m2 < 220): return 'house'
     if floors >= 6 and bt in ('commercial', 'retail', 'office', 'yes') and area_m2 > 1500: return 'glass'
-    if floors >= 9: return 'panel'
+    asp, long_m = _shape(b, area_m2)
+    if floors >= 9: return 'brezh'                                     # брежнівка/висотка: секції зі смугами сходових клітин
+    if floors >= 7 and asp >= 2.2: return 'brezh'
+    if 4 <= floors <= 6 and asp >= 2.2 and long_m >= 25: return 'khrush'   # хрущовка: довга смуга з під'їздами
     if floors >= 4: return 'brick'
     return 'old'
 
+def _shape(b, area_m2):
+    """(подовженість, довша сторона в м) за мінімальним прямокутником контуру"""
+    q = b.get('q')
+    if q is None or len(q) < 3: return 1.0, 0.0
+    (_, _), (rw, rh), _ = cv2.minAreaRect(np.array(q, np.float32).reshape(-1, 2))
+    lo, hi = max(1e-3, min(rw, rh)), max(rw, rh)
+    asp = hi / lo
+    return asp, (area_m2 / asp) ** 0.5 * asp if area_m2 > 0 else 0.0
+
 PAL = {
     'panel': [(208, 210, 204), (198, 204, 206), (214, 210, 198)],
+    'brezh': [(204, 204, 198)], 'khrush': [(206, 204, 194)],           # колір задає panel_scheme
     'brick': [(186, 116, 92), (210, 190, 152), (196, 178, 150), (178, 122, 98)],
     'old':   [(226, 196, 170), (232, 214, 160), (196, 214, 196), (226, 204, 196), (214, 206, 186)],
     'house': [(236, 226, 200), (230, 214, 178), (214, 224, 206), (240, 236, 226), (222, 204, 184)],
@@ -91,9 +104,98 @@ PAL = {
 
 GLASS, GLASS_HI, LIT = (62, 88, 118), (146, 178, 202), (236, 210, 132)
 
-def wall_tex(tp, w, floors, Lm, rs, wall, shop, entr):
+PAN_GREY = [(206, 206, 200), (198, 200, 198), (212, 208, 196), (190, 192, 190), (214, 212, 206)]
+PAN_PAINT = [(232, 208, 132), (226, 214, 150), (184, 214, 168), (170, 200, 226), (210, 142, 108), (238, 226, 190), (226, 176, 150), (200, 222, 214)]
+PAN_ACC_OLD = [(168, 72, 58), (150, 70, 56), (128, 92, 70), (186, 138, 84)]         # цегляно-червоний, коричневий, охра
+PAN_ACC_NEW = [(150, 84, 70), (96, 104, 118), (118, 128, 90), (174, 112, 84), (92, 96, 100)]
+
+def panel_scheme(rs, tp):
+    """схема кольорів будинку-панельки: один набір на весь будинок"""
+    painted = rs.random() < 0.38
+    if painted:
+        wall = jit(PAN_PAINT[rs.randrange(len(PAN_PAINT))], rs, 5)
+        acc = PAN_ACC_NEW[rs.randrange(len(PAN_ACC_NEW))] if rs.random() < 0.65 else None
+        plinth = dark(acc, 0.8) if acc and rs.random() < 0.6 else dark(wall, 0.72)
+    else:
+        wall = jit(PAN_GREY[rs.randrange(len(PAN_GREY))], rs, 5)
+        acc = PAN_ACC_OLD[rs.randrange(len(PAN_ACC_OLD))] if (tp == 'brezh' and rs.random() < 0.55) else None
+        plinth = dark(wall, 0.78)
+    return dict(wall=wall, acc=acc, plinth=plinth, painted=painted,
+                secL=12.0 if tp == 'khrush' else 17.0, stripe=3.0 if tp == 'brezh' else 0.0,
+                loggia=rs.random() < 0.6, frame=(238, 236, 228) if painted or rs.random() < 0.5 else dark(wall, 0.7))
+
+def panel_tex(tp, w, floors, Lm, rs, sch, shop, entr):
+    """панельний фасад із секціями (під'їзд = секція), смугою сходових клітин, лоджіями й швами плит"""
+    hp = floors * FLOOR
+    wall, acc = sch['wall'], sch['acc']
+    PAD = 8; Wp = w + 2 * PAD
+    T = np.zeros((hp, Wp, 3), np.uint8); T[:] = wall
+    dk, lt = dark(wall, 0.84), dark(wall, 1.07)
+    ppm = w / max(Lm, 1.0)
+    nsec = max(1, int(round(Lm / sch['secL']))); secW = w / nsec
+    sw = int(round(sch['stripe'] * ppm)) if sch['stripe'] else 0
+    for s in range(nsec + 1):                                          # вертикальні шви на межах секцій
+        x = PAD + min(w - 1, int(round(s * secW))); T[:, x] = dk
+    for f in range(floors):                                            # горизонтальні шви плит
+        T[hp - 1 - f * FLOOR, :] = dk
+    pitch = 3.1 * ppm
+    for s in range(nsec):
+        x0 = PAD + int(round(s * secW)); x1 = PAD + int(round((s + 1) * secW))
+        if sw >= 2:                                                    # смуга сходової клітки
+            xs = x0 + sw // 2
+            T[:, x0:x0 + sw] = acc if acc else dark(wall, 0.9)
+            if acc:
+                for f in range(floors):
+                    yb = hp - f * FLOOR
+                    if 0 < f < floors:                                 # візерунок: світлі крапки між вікнами
+                        T[yb - 4, x0:x0 + sw:2] = dark(acc, 1.25)
+        else:
+            xs = (x0 + x1) // 2
+        for f in range(floors):                                        # вікна сходів: по одному на пів-поверх
+            yb = hp - f * FLOOR
+            if f == 0: continue
+            T[yb - 4:yb - 2, xs - 1:xs + 1] = GLASS
+            T[yb - 4, xs - 1] = GLASS_HI
+        a0 = x0 + sw; k = max(1, int((x1 - a0) / pitch))
+        cw = (x1 - a0) / k
+        for j in range(k):
+            xc = int(a0 + (j + 0.5) * cw)
+            if tp == 'khrush' and abs(xc - xs) < cw * 0.55: continue    # місце під'їзду
+            ww = int(np.clip(round(cw * 0.42), 2, 4)); xw = xc - ww // 2
+            for f in range(floors):
+                yb = hp - f * FLOOR
+                if f == 0 and (shop or entr is not None): continue
+                wy0, wy1 = yb - FLOOR + 2, yb - 2
+                lit = rs.random() < 0.10
+                T[wy0 - 1:wy1 + 1, xw - 1:xw + ww + 1] = sch['frame']
+                T[wy0:wy1, xw:xw + ww] = LIT if lit else GLASS
+                if not lit: T[wy0, xw] = GLASS_HI
+                if f > 0 and j % 3 == 1 and sch['loggia'] and tp == 'brezh':   # засклена лоджія стовпчиком
+                    T[wy0 - 1:yb, xw - 2:xw + ww + 2] = (168, 190, 200)
+                    T[wy0 - 1:wy1, xw - 2] = dark(wall, 0.6); T[wy0 - 1:wy1, xw + ww + 1] = dark(wall, 0.6)
+                    T[yb - 1, xw - 2:xw + ww + 2] = dark(wall, 0.55)
+                elif f > 0 and tp == 'khrush' and j % 2 == 0:                  # відкритий балкон
+                    T[yb - 2, xw - 2:xw + ww + 2] = dark(wall, 1.1); T[yb - 1, xw - 2:xw + ww + 2] = (88, 92, 96)
+                else:
+                    T[wy1, xw - 1:xw + ww + 1] = dark(wall, 1.12)
+        if entr is not None and floors > 1:                           # під'їзд: двері з козирком
+            d0 = xs - 2
+            T[hp - 5:hp, d0:d0 + 4] = (88, 72, 62); T[hp - 5:hp, d0 + 1:d0 + 3] = (120, 96, 76)
+            T[hp - 6, d0 - 2:d0 + 6] = dark(wall, 0.5)
+    T[hp - FLOOR + 1:hp, :] = np.where((T[hp - FLOOR + 1:hp, :] == np.array(wall)).all(2)[..., None], np.array(sch['plinth'], np.uint8), T[hp - FLOOR + 1:hp, :])
+    if shop:                                                           # перший поверх — вітрини й вивіска
+        T[hp - FLOOR + 1:hp, PAD + 1:PAD + w - 1] = GLASS
+        for q in range(PAD + 2, PAD + w - 2, 7): T[hp - FLOOR + 1:hp, q] = (200, 204, 206)
+        T[hp - FLOOR - 2:hp - FLOOR + 1, PAD:PAD + w] = shop
+    T[0, :] = lt; T[1, :] = dark(wall, 0.72)                           # парапет
+    T[hp - 1, :] = dark(wall, 0.55)                                    # цоколь
+    return T[:, PAD:PAD + w]
+
+def wall_tex(tp, w, floors, Lm, rs, wall, shop, entr, sch=None):
     """текстура стіни w×hp пікс (без перспективи); w — ширина на екрані, Lm — справжня довжина, м"""
     hp = floors * FLOOR
+    if tp in ('khrush', 'brezh') and sch is not None and w >= 8:
+        return panel_tex(tp, w, floors, Lm, rs, sch, shop, entr)
     T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
     dk, lt = dark(wall, 0.82), dark(wall, 1.08)
     yy = np.arange(hp)[:, None]
