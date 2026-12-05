@@ -115,7 +115,7 @@ def load_roads_fences(D):
 def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
     import merge34
-    D['B'] = merge34.tag_groups(merge34.merge_buildings(D['B'], K, MPP), K, MPP)
+    D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
     load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
@@ -252,7 +252,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     tree_shadows(B, tl_)
     items += [(t[1], 2, t) for t in tl_]
     # будинки й паркани від дальніх (північ) до ближніх
-    for base_y, kind, o in sorted(items, key=lambda z: z[0]):
+    for base_y, kind, o in order_items(items):
         if kind == 2:
             x, y, rr, k = o
             xa, ya = max(0, int(x - rr) - 6), max(0, int(y - rr * 3.4) - 12)
@@ -285,6 +285,63 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     oy, ox = ty - cy0, tx - cx0
     tw, th = min(T, W - tx), min(T, H - ty)
     return B[oy:oy + th, ox:ox + tw], over[oy:oy + th, ox:ox + tw]
+
+
+def order_items(items):
+    """порядок малювання: за низом контуру (північ → південь), а для будинків, що торкаються або перекриваються на екрані, —
+    за геометрією: той, що на північ від сусіда в спільних стовпчиках, малюється раніше (інакше фасад лізе на дах сусіда)"""
+    import heapq
+    from shapely.geometry import Polygon, LineString, box
+    from shapely.strtree import STRtree
+    its = sorted(items, key=lambda z: z[0])
+    bi = [k for k, it in enumerate(its) if it[1] == 0 and len(it[2]['P']) >= 3]
+    if len(bi) < 2: return its
+    polys, boxes = {}, []
+    for k in bi:
+        o = its[k][2]
+        try: p = Polygon(o['P']).buffer(0)
+        except Exception: p = Polygon()
+        if p.is_empty or p.geom_type != 'Polygon': p = Polygon(); 
+        polys[k] = p
+        lift = S.zpx(70) if (o.get('montblanc') or o.get('tower')) else o['hp']
+        x0, y0, x1, y1 = o['P'][:, 0].min(), o['P'][:, 1].min(), o['P'][:, 0].max(), o['P'][:, 1].max()
+        boxes.append(box(x0 - 1, y0 - lift - 1, x1 + 1, y1 + 1))
+    tr = STRtree(boxes)
+    adj = {k: [] for k in range(len(its))}; indeg = [0] * len(its)
+    def ymax(poly, x):
+        g = poly.intersection(LineString([(x, -1e6), (x, 1e6)]))
+        return None if g.is_empty else g.bounds[3]
+    for a_, ka in enumerate(bi):
+        pa = polys[ka]
+        if pa.is_empty: continue
+        for b_ in tr.query(boxes[a_]):
+            b_ = int(b_)
+            if b_ <= a_: continue
+            kb = bi[b_]; pb = polys[kb]
+            if pb.is_empty: continue
+            lo, hi = max(pa.bounds[0], pb.bounds[0]), min(pa.bounds[2], pb.bounds[2])
+            if hi - lo < 2: continue
+            vote = 0
+            for x in np.linspace(lo + 0.5, hi - 0.5, 9):
+                ya, yb = ymax(pa, x), ymax(pb, x)
+                if ya is None or yb is None or abs(ya - yb) < 1.5: continue
+                vote += 1 if ya > yb else -1                           # ya > yb: A південніше → A попереду (малюється пізніше)
+            if vote == 0: continue
+            first, second = (kb, ka) if vote > 0 else (ka, kb)
+            adj[first].append(second); indeg[second] += 1
+    h = [k for k in range(len(its)) if indeg[k] == 0]; heapq.heapify(h)
+    done = [False] * len(its); out = []
+    while len(out) < len(its):
+        if not h:                                                      # цикл — беремо найменший за низом
+            k = min(i for i in range(len(its)) if not done[i])
+        else:
+            k = heapq.heappop(h)
+            if done[k]: continue
+        done[k] = True; out.append(its[k])
+        for m in adj[k]:
+            indeg[m] -= 1
+            if indeg[m] == 0 and not done[m]: heapq.heappush(h, m)
+    return out
 
 
 def fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist):

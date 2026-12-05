@@ -25,7 +25,7 @@ if not os.environ.get('ONLYB'): cv2.imwrite(os.path.join(OUT, OVN), cv2.cvtColor
 # будівлі: id, центр, контур (спрощений), висота, прогноз типу генератора, підпис
 D = CD.data(); K = CD.K; MPP = CD.MPP
 import style34 as S34, merge34
-D['B'] = merge34.tag_groups(merge34.merge_buildings(D['B'], K, MPP), K, MPP)
+D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
 MSH = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
 def btype(bt, floors, a):
     if bt in ('roof', 'carport'): return 'canopy'

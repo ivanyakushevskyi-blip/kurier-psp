@@ -120,3 +120,17 @@ def tag_groups(B, K, MPP, rules=None, log=True):
             if sty: B[k]['style'] = sty
     if log: print("  груп багатоповерхівок (спільний вигляд): %d" % ng)
     return B
+
+
+def drop_listed(B, K, path='data/building_drop.json', log=True):
+    """прибирає будівлі OSM, позначені Іваном «Видалити» (ключ: id або c<cx>_<cy>)"""
+    import json, os
+    if not os.path.exists(path): return B
+    drop = set(json.load(open(path, encoding='utf-8')).get('osm', []))
+    out = []
+    for b in B:
+        key = str(b['id']) if b.get('id') is not None else 'c%d_%d' % tuple(int(v) for v in (np.array(b['q'], np.float32) * K).mean(0))
+        if key in drop: continue
+        out.append(b)
+    if log and len(out) != len(B): print('  видалено за позначками: %d' % (len(B) - len(out)))
+    return out
