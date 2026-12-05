@@ -1062,3 +1062,61 @@ def draw_fence_piece(canvas, a, c, fs, street, gate=False):
         for j in range(n + 1):
             p = a + (c - a) * j / n; X, Y = int(round(p[0])), int(round(p[1]))
             if 0 <= X < W - 1: canvas[max(0, Y - hp - 1):max(0, min(H, Y)), X:X + 2] = fs['pillar']; canvas[max(0, Y - hp - 1), X:X + 2] = dark(fs['pillar'], 1.2)
+
+
+# ---------- Продовольчий ринок: круглі павільйони зі складчастим конічним дахом (ручна модель за фото Івана, 05.12.2026) ----------
+def draw_rynok(canvas, P, rb=None):
+    """круглий павільйон: стіна з пілонами й вікнами, складчастий конічний дах, синій восьмикутний ліхтар"""
+    Pp = np.asarray(P, np.float32)
+    cx, cy = Pp.mean(0)
+    R = float(np.mean(np.hypot(Pp[:, 0] - cx, Pp[:, 1] - cy)))
+    hw = zpx(7.8)                                                      # стіна до карниза: низ — торгові павільйони, верх — вікна й бетонний пояс
+    rise = zpx(4.6)                                                    # підйом конуса
+    lant = zpx(2.6)
+    NB = 30                                                            # відсіків (пілон + вікно)
+    sp = lambda x, y, z: (x, y - z)
+    def poly(pts, col, edge=None):
+        a = np.round(np.array(pts)).astype(np.int32)
+        cv2.fillPoly(canvas, [a], col, cv2.LINE_8)
+        if edge is not None: cv2.polylines(canvas, [a], True, edge, 1, cv2.LINE_8)
+    # --- стіна: лише південна половина (видима)
+    for k in range(NB * 2):
+        t0 = 2 * np.pi * k / (NB * 2); t1 = 2 * np.pi * (k + 1) / (NB * 2)
+        if np.sin((t0 + t1) / 2) <= -0.05: continue                    # північна половина закрита дахом
+        x0_, y0_ = cx + R * np.cos(t0), cy + R * np.sin(t0); x1_, y1_ = cx + R * np.cos(t1), cy + R * np.sin(t1)
+        shade = 0.72 + 0.28 * np.sin((t0 + t1) / 2) * 0.9
+        pil = (k % 2 == 0)
+        h1 = hw * 0.46
+        if pil:
+            poly([sp(x0_, y0_, 0), sp(x1_, y1_, 0), sp(x1_, y1_, hw), sp(x0_, y0_, hw)], dark((238, 238, 234), shade))
+        else:
+            poly([sp(x0_, y0_, 0), sp(x1_, y1_, 0), sp(x1_, y1_, h1), sp(x0_, y0_, h1)], dark((226, 228, 226), shade * 0.95))   # торговий ярус: білі ролети
+            poly([sp(x0_, y0_, h1), sp(x1_, y1_, h1), sp(x1_, y1_, h1 + hw * 0.34), sp(x0_, y0_, h1 + hw * 0.34)], dark((70, 96, 124), shade))   # скління
+            poly([sp(x0_, y0_, h1 + hw * 0.34), sp(x1_, y1_, h1 + hw * 0.34), sp(x1_, y1_, hw), sp(x0_, y0_, hw)], dark((150, 152, 146), shade))  # сірий бетонний пояс
+    # цоколь
+    for k in range(NB * 2):
+        t0 = 2 * np.pi * k / (NB * 2); t1 = 2 * np.pi * (k + 1) / (NB * 2)
+        if np.sin((t0 + t1) / 2) <= -0.05: continue
+        cv2.line(canvas, (int(round(cx + R * np.cos(t0))), int(round(cy + R * np.sin(t0)))), (int(round(cx + R * np.cos(t1))), int(round(cy + R * np.sin(t1)))), dark((90, 92, 96), 1.0), 1)
+    # --- дах: складки (чергування світлих і темних секторів), зубчастий край
+    M = NB * 2
+    r1 = R * 0.26; zt = hw + rise
+    for k in range(M):
+        t0 = 2 * np.pi * k / M; t1 = 2 * np.pi * (k + 1) / M; tm = (t0 + t1) / 2
+        ridge = (k % 2 == 0)
+        re = R * (1.02 if ridge else 0.95)                              # хребти виступають за карниз, западини — глибше
+        ze = hw if ridge else hw - zpx(0.5)
+        pts = [sp(cx + r1 * np.cos(t0), cy + r1 * np.sin(t0), zt), sp(cx + r1 * np.cos(t1), cy + r1 * np.sin(t1), zt),
+               sp(cx + re * np.cos(t1), cy + re * np.sin(t1), ze), sp(cx + re * np.cos(t0), cy + re * np.sin(t0), ze)]
+        lit = 0.9 + 0.22 * (-np.sin(tm)) * 0 + 0.12 * np.cos(tm - np.radians(235))   # світло з північного заходу
+        base = (200, 210, 220) if ridge else (156, 170, 186)
+        poly(pts, dark(base, np.clip(lit, 0.7, 1.15)), dark((110, 122, 138), 1.0) if k % 6 == 0 else None)
+    # --- ліхтар: восьмикутний барабан із вікнами й синьою банею
+    for k in range(8):
+        t0 = 2 * np.pi * k / 8 + 0.2; t1 = 2 * np.pi * (k + 1) / 8 + 0.2
+        if np.sin((t0 + t1) / 2) <= -0.1: continue
+        x0_, y0_ = cx + r1 * np.cos(t0), cy + r1 * np.sin(t0); x1_, y1_ = cx + r1 * np.cos(t1), cy + r1 * np.sin(t1)
+        poly([sp(x0_, y0_, zt), sp(x1_, y1_, zt), sp(x1_, y1_, zt + lant), sp(x0_, y0_, zt + lant)], (214, 218, 218) if k % 2 else (96, 120, 146))
+    top = [sp(cx + r1 * 1.08 * np.cos(2 * np.pi * k / 8 + 0.2), cy + r1 * 1.08 * np.sin(2 * np.pi * k / 8 + 0.2), zt + lant + zpx(0.5)) for k in range(8)]
+    poly(top, (44, 66, 168), (28, 42, 120))
+    c_ = sp(cx, cy, zt + lant + zpx(0.9)); cv2.circle(canvas, (int(round(c_[0])), int(round(c_[1]))), 1, (220, 200, 90), -1)

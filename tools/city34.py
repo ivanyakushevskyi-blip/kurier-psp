@@ -237,6 +237,19 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         B = cv2.inpaint(B, km, 4, cv2.INPAINT_TELEA)
     blist = S.split_compose(blist)
     for o in blist:
+        q_ = o['P']; a_ = o['b'].get('area') or o.get('a', 0)
+        if len(q_) >= 40 and o['b'].get('t', {}).get('building') == 'retail':           # круглі павільйони Продовольчого ринку
+            (ccx, ccy), rr_ = cv2.minEnclosingCircle(q_.astype(np.float32))
+            if cv2.contourArea(q_.astype(np.float32)) / (np.pi * rr_ * rr_) > 0.9 and 1000 < a_ < 2600:
+                o['rynok'] = True; o['hp'] = int(S.zpx(12)); o['rc'] = (ccx, ccy, rr_)
+    rc_ = [o['rc'] for o in blist if o.get('rynok')]
+    if rc_:                                                            # дублі контурів (MS, прибудови) всередині павільйону не малюємо
+        for o in blist:
+            if o.get('rynok'): continue
+            mx_, my_ = o['P'].mean(0)
+            if any(np.hypot(mx_ - a, my_ - b) < 1.15 * r for a, b, r in rc_) and abs(cv2.contourArea(o['P'].astype(np.float32))) * S.MPP ** 2 < 3000: o['skip'] = True
+        blist = [o for o in blist if not o.get('skip')]
+    for o in blist:
         if cv2.pointPolygonTest(o['P'], (float(S.MB_NODE[0] - cx0), float(S.MB_NODE[1] - cy0)), False) >= 0:
             o['montblanc'] = True; o['hp'] = int(S.zpx(30))
     # тіні будинків
@@ -411,6 +424,8 @@ def draw_building(B, o):
     if o.get('tower'):
         Pc = o['P']; cx_, cy_ = Pc.mean(0)
         S.draw_tower(B, cx_, cy_, 0.0, o['ang'], np.sqrt(abs(cv2.contourArea(Pc)))); return
+    if o.get('rynok'):
+        S.draw_rynok(B, o['P'], o['rb']); return
     P, floors, tp, hp = o['P'], o['floors'], o['tp'], o['hp']
     rs = random.Random(o['i'])
     if tp == 'house' and not o.get('lm') and os.environ.get('OLDHOUSE') != '1':
