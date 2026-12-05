@@ -114,6 +114,8 @@ def load_roads_fences(D):
 
 def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
+    import merge34
+    D['B'] = merge34.merge_buildings(D['B'], K, MPP)
     load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
@@ -385,7 +387,7 @@ def draw_building(B, o):
         for p_ in (aa, cc):
             X, Y = int(round(p_[0])), int(round(p_[1]))
             if 0 <= X < S.W: B[max(0, Y - hp):max(0, min(S.H, Y)), X] = S.dark(wall, 0.5)
-    S.draw_roof_flat(B, o['b'], P, o['rb'], dy=hp)
+    S.draw_roof_flat(B, o['b'], P, o['rb'], dy=hp, ridge=bool(o['b'].get('merged')))
 
 
 def main():

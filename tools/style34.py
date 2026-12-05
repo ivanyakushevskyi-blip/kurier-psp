@@ -40,7 +40,7 @@ def roof_colors(i, b, pts):
     return np.median(img[ya:yb, xa:xb][m].reshape(-1, 3), 0), True
 
 
-def draw_roof_flat(canvas, b, pts, base, dy=0):
+def draw_roof_flat(canvas, b, pts, base, dy=0, ridge=False):
     """дах на висоті dy: 3 тони з оригінального світлотіньового малюнка карти + обведення (у вікні навколо будинку)"""
     xa, ya, xb, yb = _win(pts, 3, dy)
     if xb - xa < 2 or yb - ya < 2: return
@@ -55,6 +55,14 @@ def draw_roof_flat(canvas, b, pts, base, dy=0):
     l0 = LUM[ya:yb, xa:xb][m0] if m0.any() else sh[m]
     lo, hi = np.percentile(l0, 30), np.percentile(l0, 70)
     t = np.where(sh < lo, 0.84, np.where(sh > hi, 1.1, 1.0))
+    if ridge:                                                          # об'єднаний будинок: старий малюнок карти має сліди розрізу — дах за гребенем уздовж довшої сторони
+        (rcx, rcy), (rw_, rh_), ang_ = cv2.minAreaRect(P.astype(np.float32))
+        if rw_ < rh_: ang_ += 90.0; rw_, rh_ = rh_, rw_
+        ux, uy = np.cos(np.radians(ang_)), np.sin(np.radians(ang_))
+        yy, xx = np.mgrid[0:m.shape[0], 0:m.shape[1]]
+        side = (xx - rcx) * (-uy) + (yy - rcy) * ux                    # знак — з якого боку від гребеня
+        t = np.where(side > 0, 0.9, 1.08).astype(np.float32)
+        t = np.where(np.abs(side) < 1.2, 1.18, t)
     col = np.array(base, np.float32)
     cw = canvas[ya:yb, xa:xb]
     cw[m] = np.clip(col * t[m][:, None], 0, 255).astype(np.uint8)

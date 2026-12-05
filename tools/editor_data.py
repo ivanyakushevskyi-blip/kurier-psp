@@ -24,7 +24,8 @@ for ty in (range(ny) if not os.environ.get('ONLYB') else []):
 if not os.environ.get('ONLYB'): cv2.imwrite(os.path.join(OUT, OVN), cv2.cvtColor(ov, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 80])
 # будівлі: id, центр, контур (спрощений), висота, прогноз типу генератора, підпис
 D = CD.data(); K = CD.K; MPP = CD.MPP
-import style34 as S34
+import style34 as S34, merge34
+D['B'] = merge34.merge_buildings(D['B'], K, MPP)
 MSH = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
 def btype(bt, floors, a):
     if bt in ('roof', 'carport'): return 'canopy'
