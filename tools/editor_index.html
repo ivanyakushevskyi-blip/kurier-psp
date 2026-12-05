@@ -57,6 +57,8 @@ button { cursor: pointer; }
 .zoom { position: absolute; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 6px; z-index: 900; }
 .zoom button { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 18px; line-height: 1; }
 .hint { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--fg); color: var(--surface); padding: 6px 12px; border-radius: 999px; z-index: 900; font-size: 13px; }
+.zbar { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px; z-index: 950; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 24px); font-size: 13px; }
+.zbar[hidden] { display: none; }
 .legend { position: absolute; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; z-index: 900; font-size: 12px; display: grid; gap: 4px; }
 .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 2px solid; }
 .attr { position: absolute; right: 60px; bottom: calc(4px + env(safe-area-inset-bottom, 0px)); font-size: 11px; color: var(--muted); z-index: 900; background: var(--surface); padding: 1px 6px; border-radius: 4px; opacity: .85; }
@@ -104,6 +106,7 @@ textarea { min-height: 80px; resize: vertical; }
     <div class="search"><input id="q" type="search" placeholder="Адреса або назва будівлі" autocomplete="off"><div class="results" id="res" hidden></div></div>
     <div class="row" role="group" aria-label="Вигляд карти"><button class="btn on" id="m34" type="button">3/4</button><button class="btn" id="mTop" type="button">Згори</button></div>
     <button class="btn" id="pinBtn" type="button">+ Позначка на карті</button>
+    <button class="btn" id="zoneBtn" type="button">+ Зона (ринок, комплекс…)</button>
   </div>
   <div class="mapwrap">
     <div id="map"></div>
@@ -112,8 +115,10 @@ textarea { min-height: 80px; resize: vertical; }
       <div><i style="border-color:#ffffff;background:transparent"></i>будівля (натисніть; у «Згори» — з контуром)</div>
       <div><i style="border-color:#e04b3a;border-style:dashed"></i>кіоск — генератор прибере</div>
       <div><i style="border-color:#f0a030;background:#f0a03055"></i>є нова позначка</div>
+      <div><i style="border-color:#7a5cf0;background:#7a5cf022;border-style:dashed"></i>зона (кілька будівель)</div>
       <div><i style="border-color:#3aa66a;background:#3aa66a55"></i>зроблено</div>
     </div>
+    <div class="zbar" id="zbar" hidden><span id="zcnt">Торкайтесь кутів зони</span><button class="btn" type="button" id="zundo">Крок назад</button><button class="btn primary" type="button" id="zdone">Готово</button><button class="btn" type="button" id="zcancel">Скасувати</button></div>
     <div class="zoom"><button type="button" id="zin" aria-label="Наблизити">+</button><button type="button" id="zout" aria-label="Віддалити">−</button></div>
     <div class="attr">© OpenStreetMap contributors</div>
   </div>
@@ -125,10 +130,12 @@ textarea { min-height: 80px; resize: vertical; }
 const TYPES = { house: 'Приватний будинок', old: 'Старий, 2–3 поверхи', brick: 'Цегляний, 4–5 поверхів', panel: 'Панельний, 9+ поверхів',
   store: 'Торговий / ТЦ', glass: 'Скляний офіс', shed: 'Гараж / сарай', canopy: 'Навіс (АЗС, ринок)', kiosk: 'Кіоск — прибрати', khrush: 'Хрущовка, 4–5 пов.', brezh: 'Брежнівка / висотка', kinder: 'Дитсадок', school: 'Школа', univ: 'Університет / коледж', hospital: 'Лікарня / поліклініка', church: 'Церква', gov: 'Адміністрація / держустанова', culture: 'Будинок культури / палац', hotel: 'Готель', sport: 'Спортзал / стадіон', landmark: 'Пам’ятка — окрема модель' };
 const ACTIONS = { delete: 'Видалити', photo: 'Зробити як на фото', type: 'Інший тип', floors: 'Інша поверховість', keep: 'Залишити (не кіоск)', comment: 'Коментар' };
+const ZACTIONS = { object: 'Намалювати як один об’єкт', type: 'Однаковий тип для всіх будівель', photo: 'Зробити як на фото', delete: 'Видалити все в зоні', comment: 'Коментар' };
 const STATUS = { new: 'нова', done: 'зроблено', question: 'питання' };
 const SRCN = { osm: 'контур з OpenStreetMap', ms: 'контур Microsoft (зі супутникових знімків)', manual: 'контур додано вручну' };
 let META = null, BLD = [], GRID = new Map(), GC = 512, byId = new Map();
 let notes = [], db = null, assets = null, user = null, myId = null, canWrite = true;
+let zoneMode = false, zPts = [], zTmp = L.layerGroup();
 let sel = null, selLayer = null, pinMode = false, draft = null, view = 'list', filter = 'new';
 let MODE = '34', tilesL = null, ovL = null;   // 3/4 — те, що намалював генератор; «згори» — план
 const shape = b => (MODE === '34' && b[10]) ? b[10] : b[3];
@@ -220,6 +227,13 @@ function drawPins() {
   pinLayer.clearLayers(); noteState.clear();
   for (const n of notes) {
     if (n.kind === 'building' && n.bid) { const prev = noteState.get(n.bid); if (prev !== 'new') noteState.set(n.bid, n.status === 'done' ? (prev || 'done') : 'new'); }
+    if (n.kind === 'zone' && n.poly) {
+      const st = n.status === 'done' ? 'done' : 'new';
+      for (const id of n.bids || []) { const prev = noteState.get(id); if (prev !== 'new') noteState.set(id, st === 'done' ? (prev || 'done') : 'new'); }
+      const ll = []; for (let i = 0; i < n.poly.length; i += 2) ll.push([n.poly[i + 1], n.poly[i]]);
+      const pg = L.polygon(ll, { color: n.status === 'done' ? '#3aa66a' : '#7a5cf0', weight: 3, dashArray: '8 6', fillOpacity: 0.12 }).addTo(pinLayer);
+      pg.on('click', ev => { L.DomEvent.stopPropagation(ev); openZone(n); });
+    }
     if (n.kind === 'pin') {
       const m = L.circleMarker([n.y, n.x], { radius: 7, weight: 2, color: '#ffffff', fillColor: n.status === 'done' ? '#3aa66a' : '#f0a030', fillOpacity: 1 }).addTo(pinLayer);
       m.on('click', ev => { L.DomEvent.stopPropagation(ev); openPin(n); });
@@ -230,12 +244,57 @@ function drawPins() {
 
 map.on('click', e => {
   const x = e.latlng.lng, y = e.latlng.lat;
+  if (zoneMode) { zPts.push([Math.round(x), Math.round(y)]); drawZTmp(); return; }
   if (pinMode) { setPin(false); openPinDraft(x, y); return; }
   const b = map.getZoom() >= -2.5 ? findBld(x, y) : null;
   if (b) openBld(b); else if (view !== 'list') showList();
 });
 function setPin(on) { pinMode = on; $('#pinBtn').classList.toggle('on', on); $('#hint').hidden = !on; map.getContainer().classList.toggle('leaflet-crosshair', on); }
-$('#pinBtn').onclick = () => setPin(!pinMode);
+$('#pinBtn').onclick = () => { if (zoneMode) endZone(); setPin(!pinMode); };
+function drawZTmp() {
+  zTmp.clearLayers(); const ll = zPts.map(p => [p[1], p[0]]);
+  if (ll.length > 1) L.polyline(ll.length > 2 ? ll.concat([ll[0]]) : ll, { color: '#7a5cf0', weight: 3, dashArray: '8 6', interactive: false }).addTo(zTmp);
+  ll.forEach(q => L.circleMarker(q, { radius: 5, color: '#fff', weight: 2, fillColor: '#7a5cf0', fillOpacity: 1, interactive: false }).addTo(zTmp));
+  $('#zcnt').textContent = zPts.length < 3 ? 'Торкайтесь кутів зони (' + zPts.length + ')' : 'Кутів: ' + zPts.length + ' — натисніть «Готово»';
+}
+function startZone() { setPin(false); zoneMode = true; zPts = []; zTmp.addTo(map); zTmp.clearLayers(); $('#zbar').hidden = false; $('#zoneBtn').classList.add('on'); map.getContainer().classList.add('leaflet-crosshair'); drawZTmp(); }
+function endZone() { zoneMode = false; zPts = []; zTmp.clearLayers(); $('#zbar').hidden = true; $('#zoneBtn').classList.remove('on'); map.getContainer().classList.remove('leaflet-crosshair'); }
+$('#zoneBtn').onclick = () => zoneMode ? endZone() : startZone();
+$('#zundo').onclick = () => { zPts.pop(); drawZTmp(); };
+$('#zcancel').onclick = endZone;
+$('#zdone').onclick = () => {
+  if (zPts.length < 3) { flash('Потрібно щонайменше 3 кути'); return; }
+  const poly = zPts.flat(); endZone(); openZoneDraft(poly);
+};
+function zoneBlds(poly) {
+  const out = [], seen = new Set();
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < poly.length; i += 2) { x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]); y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]); }
+  for (let gx = Math.floor(x0 / GC); gx <= Math.floor(x1 / GC); gx++) for (let gy = Math.floor(y0 / GC); gy <= Math.floor(y1 / GC); gy++)
+    for (const b of GRID.get(gx + ',' + gy) || []) {
+      if (seen.has(b[0])) continue; seen.add(b[0]);
+      if (b[5] === 'kiosk' && b[7] < 30) { if (!inPoly(b[1], b[2], poly)) continue; } else if (!inPoly(b[1], b[2], poly)) continue;
+      out.push(b);
+    }
+  return out;
+}
+// знімок зони: збираємо з плиток карти (як у режимі, що зараз увімкнено) + контур зони
+async function zoneShot(poly) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < poly.length; i += 2) { x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]); y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]); }
+  const pad = Math.max(60, 0.12 * Math.max(x1 - x0, y1 - y0)); x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(META.W, x1 + pad); y1 = Math.min(META.H, y1 + pad);
+  const S = Math.min(0.5, 1500 / (x1 - x0), 1500 / (y1 - y0)), T = 2048;
+  const c = document.createElement('canvas'); c.width = Math.round((x1 - x0) * S); c.height = Math.round((y1 - y0) * S);
+  const g = c.getContext('2d'); g.fillStyle = '#222'; g.fillRect(0, 0, c.width, c.height);
+  const dir = MODE === '34' ? 't34/' : 't/', jobs = [];
+  for (let tx = Math.floor(x0 / T); tx <= Math.floor(x1 / T); tx++) for (let ty = Math.floor(y0 / T); ty <= Math.floor(y1 / T); ty++)
+    jobs.push(new Promise(res => { const im = new Image(); im.onload = () => { g.drawImage(im, (tx * T - x0) * S, (ty * T - y0) * S, T * S, T * S); res(); }; im.onerror = res; im.src = dir + tx + '_' + ty + '.jpg'; }));
+  await Promise.all(jobs);
+  g.beginPath(); for (let i = 0; i < poly.length; i += 2) { const X = (poly[i] - x0) * S, Y = (poly[i + 1] - y0) * S; i ? g.lineTo(X, Y) : g.moveTo(X, Y); } g.closePath();
+  g.lineWidth = 3; g.strokeStyle = '#ffffff'; g.setLineDash([]); g.stroke(); g.lineWidth = 2; g.strokeStyle = '#7a5cf0'; g.setLineDash([9, 6]); g.stroke();
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.86));
+  return new File([blob], 'zone.jpg', { type: 'image/jpeg' });
+}
 function setMode(m) {
   MODE = m; $('#m34').classList.toggle('on', m === '34'); $('#mTop').classList.toggle('on', m === 'top');
   if (tilesL) tilesL.setUrl(m === '34' ? 't34/{x}_{y}.jpg' : 't/{x}_{y}.jpg');
@@ -258,9 +317,9 @@ function tabs(active) {
   return `<div class="tabs"><button type="button" class="btn ${active === 'list' ? 'on' : ''}" data-go="list">Позначки (${nNew} нових)</button></div>`;
 }
 function noteCard(n, withPlace) {
-  const what = n.kind === 'pin' ? 'Позначка на місці' : (ACTIONS[n.action] || 'Коментар');
+  const what = n.kind === 'pin' ? 'Позначка на місці' : n.kind === 'zone' ? 'Зона: ' + (ZACTIONS[n.action] || 'Коментар') : (ACTIONS[n.action] || 'Коментар');
   const extra = n.action === 'type' && n.type ? ': ' + (TYPES[n.type] || n.type) : n.action === 'floors' && n.floors ? ': ' + n.floors + ' пов.' : '';
-  const place = withPlace && n.kind === 'building' ? `<div class="tiny">${esc(n.label || 'будівля #' + n.bid)}</div>` : '';
+  const place = n.kind === 'zone' ? `<div class="tiny">${esc(n.label || 'зона')} · будівель: ${(n.bids || []).length}</div>` : withPlace && n.kind === 'building' ? `<div class="tiny">${esc(n.label || 'будівля #' + n.bid)}</div>` : '';
   const ph = (n.photos || []).map(p => `<img src="${esc(p.url)}" alt="Фото до позначки">`).join('');
   return `<div class="note" data-id="${esc(n.id)}">
     <div class="top"><span class="what">${esc(what + extra)}</span><span class="st ${esc(n.status)}">${esc(STATUS[n.status] || n.status)}</span></div>
@@ -285,12 +344,13 @@ P.addEventListener('click', async e => {
   if (t.dataset.st) { e.stopPropagation(); return setStatus(t.dataset.nid, t.dataset.st); }
   if (t.dataset.del) { e.stopPropagation(); return askDelete(t, t.dataset.del); }
   if (t.dataset.confirmdel) { e.stopPropagation(); return delNote(t.dataset.confirmdel); }
-  if (t.dataset.act) { draft.action = t.dataset.act; return renderForm(); }
+  if (t.dataset.act) { const tx = $('#ftxt'); if (tx) draft.text = tx.value; const lb = $('#flab'); if (lb) draft.label = lb.value; draft.action = t.dataset.act; return renderForm(); }
   if (t.dataset.save !== undefined) return save();
-  if (t.dataset.cancel !== undefined) return view === 'pin' ? showList() : openBld(sel);
+  if (t.dataset.cancel !== undefined) return (view === 'pin' || view === 'zone') ? showList() : openBld(sel);
   if (t.classList.contains('note') && view === 'list') {
     const n = notes.find(x => x.id === t.dataset.id); if (!n) return;
     if (n.kind === 'building') { const b = byId.get(n.bid); if (b) { map.flyTo([b[2], b[1]], Math.max(map.getZoom(), -0.5)); openBld(b); } }
+    else if (n.kind === 'zone') { map.flyTo([n.y, n.x], Math.min(Math.max(map.getZoom(), -1.5), -0.5)); openZone(n); }
     else { map.flyTo([n.y, n.x], Math.max(map.getZoom(), -0.5)); openPin(n); }
   }
 });
@@ -303,6 +363,16 @@ function openBld(b) {
   draft = { kind: 'building', bid: String(b[0]), x: b[1], y: b[2], label: b[6] || '', action: b[5] === 'kiosk' ? 'keep' : 'comment', type: b[5], floors: b[4], text: '', photos: [] };
   renderForm();
 }
+function openZoneDraft(poly) {
+  const bl = zoneBlds(poly); let cx = 0, cy = 0; for (let i = 0; i < poly.length; i += 2) { cx += poly[i]; cy += poly[i + 1]; } cx = Math.round(cx / (poly.length / 2)); cy = Math.round(cy / (poly.length / 2));
+  view = 'zone'; sel = null; highlight(null);
+  draft = { kind: 'zone', poly, x: cx, y: cy, bids: bl.map(b => String(b[0])), nb: bl.length, action: 'object', type: 'store', text: '', label: '', photos: [], shot: true };
+  renderForm();
+}
+function openZone(n) {
+  view = 'pinview'; highlight(null);
+  P.innerHTML = tabs() + `<h2>Зона</h2>` + noteCard(n, false);
+}
 function openPinDraft(x, y) {
   view = 'pin'; sel = null; highlight(null);
   draft = { kind: 'pin', x: Math.round(x), y: Math.round(y), action: 'comment', text: '', photos: [] };
@@ -314,6 +384,7 @@ function openPin(n) {
 }
 function renderForm() {
   const d = draft, b = sel;
+  if (d.kind === 'zone') return renderZoneForm();
   const mine = d.kind === 'building' ? notes.filter(n => n.bid === d.bid) : [];
   const head = d.kind === 'building'
     ? `<div><h2>${esc(b[6] || 'Будівля без адреси')}</h2>
@@ -342,11 +413,43 @@ function renderForm() {
     $('#thumbs').innerHTML = d.photos.map(p => `<img src="${esc(p.url)}" alt="Додане фото">`).join('');
   });
 }
+function renderZoneForm() {
+  const d = draft;
+  const acts = `<div><div class="label">Що зробити з зоною</div><div class="acts">${Object.entries(ZACTIONS).map(([k, v]) => `<button type="button" class="btn ${d.action === k ? 'on' : ''}" data-act="${k}">${v}</button>`).join('')}</div></div>`;
+  const typeF = d.action === 'type' ? `<div class="field"><label class="label" for="ftype">Тип для всіх</label><select id="ftype">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${d.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>` : '';
+  const phF = `<div class="field"><label class="label" for="fph">Фото (необов’язково)</label>${assets ? `<input id="fph" type="file" accept="image/*" multiple>` : `<p class="tiny">Додавати фото може лише власник редактора.</p>`}
+      <div class="thumbs" id="thumbs">${d.photos.map(p => `<img src="${esc(p.url)}" alt="Додане фото">`).join('')}</div></div>`;
+  P.innerHTML = tabs() + `<div><h2>Нова зона</h2><div class="meta"><span>будівель у зоні: ${d.nb}</span><span>x ${d.x}, y ${d.y}</span></div></div>` + acts + typeF +
+    `<div class="field"><label class="label" for="flab">Назва зони</label><input id="flab" type="text" value="${esc(d.label)}" placeholder="Наприклад: Продовольчий ринок"></div>` + phF +
+    `<div class="field"><label class="label" for="ftxt">Опис</label><textarea id="ftxt" placeholder="Наприклад: це один ринок із трьох круглих павільйонів зі складчастими дахами">${esc(d.text)}</textarea></div>` +
+    `<label class="tiny"><input type="checkbox" id="fshot" ${d.shot ? 'checked' : ''}> Додати знімок зони з карти (Claude побачить, що саме позначено)</label>` +
+    `<div class="row"><button type="button" class="btn primary" data-save ${canWrite ? '' : 'disabled'}>Зберегти зону</button><button type="button" class="btn" data-cancel>Скасувати</button></div><div class="err" id="ferr"></div>`;
+  const sync = () => { const t = $('#ftxt'); if (t) d.text = t.value; const s = $('#ftype'); if (s) d.type = s.value; const l = $('#flab'); if (l) d.label = l.value; const k = $('#fshot'); if (k) d.shot = k.checked; };
+  P.querySelectorAll('textarea, select, input[type=text], input[type=checkbox]').forEach(el => el.addEventListener('input', sync));
+  $('#fshot').addEventListener('change', sync);
+  const fi = $('#fph'); if (fi) fi.addEventListener('change', async () => {
+    const er = $('#ferr'); er.textContent = '';
+    for (const file of fi.files) { try { er.textContent = 'Завантажую фото…'; const r = await assets.upload(file); d.photos.push({ id: r.id, url: r.url }); er.textContent = ''; } catch (x) { er.textContent = 'Фото не завантажилось: ' + (x.message || x.code || x); } }
+    $('#thumbs').innerHTML = d.photos.map(p => `<img src="${esc(p.url)}" alt="Додане фото">`).join('');
+  });
+}
 async function save() {
   const d = draft, er = $('#ferr'); const t = $('#ftxt'); if (t) d.text = t.value.trim();
   if (!db) { er.textContent = 'Сховище позначок недоступне — відкрийте сторінку, увійшовши в акаунт.'; return; }
   if (d.action === 'comment' && !d.text && !d.photos.length) { er.textContent = 'Напишіть коментар або додайте фото.'; return; }
   if (d.action === 'photo' && !d.photos.length && !d.text) { er.textContent = 'Додайте фото або опишіть, як має виглядати.'; return; }
+  if (d.kind === 'zone') {
+    const l = $('#flab'); if (l) d.label = l.value.trim(); const k = $('#fshot'); if (k) d.shot = k.checked;
+    if (!d.text && !d.photos.length && d.action === 'comment') { er.textContent = 'Опишіть зону або додайте фото.'; return; }
+    try {
+      $('[data-save]').disabled = true;
+      if (d.shot && assets) { er.textContent = 'Роблю знімок зони…'; try { const f = await zoneShot(d.poly); const r = await assets.upload(f); d.photos.unshift({ id: r.id, url: r.url, shot: true }); } catch (x) { er.textContent = 'Знімок не вдався (' + (x.message || x.code || x) + '), зберігаю без нього…'; } }
+      const zdoc = { kind: 'zone', x: d.x, y: d.y, poly: d.poly, bids: d.bids, label: d.label, action: d.action, text: d.text, photos: d.photos, status: 'new', ts: Date.now(), author: myId || '', reply: '' };
+      if (d.action === 'type') zdoc.type = d.type;
+      await db.collection('notes').add(zdoc); flash('Зону збережено'); showList();
+    } catch (x) { er.textContent = 'Не збереглося: ' + (x.message || x.code || x); const s = $('[data-save]'); if (s) s.disabled = false; }
+    return;
+  }
   const doc = { kind: d.kind, x: d.x, y: d.y, action: d.action, text: d.text, photos: d.photos, status: 'new', ts: Date.now(), author: myId || '', reply: '' };
   if (d.kind === 'building') { doc.bid = d.bid; doc.label = d.label; if (d.action === 'type') doc.type = d.type; if (d.action === 'floors') doc.floors = d.floors; }
   try { $('[data-save]').disabled = true; await db.collection('notes').add(doc); flash('Позначку збережено'); if (d.kind === 'building') openBld(sel); else showList(); }
@@ -355,7 +458,7 @@ async function save() {
 async function setStatus(id, st) { try { await db.collection('notes').doc(id).update({ status: st }); } catch (x) { flash('Не вдалося змінити статус'); } }
 async function delNote(id) { try { await db.collection('notes').doc(id).delete(); } catch (x) { flash('Не вдалося видалити'); } }
 function flash(msg) { const h = $('#hint'); h.textContent = msg; h.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { h.hidden = !pinMode; h.textContent = 'Торкніться місця на карті для позначки'; }, 1800); }
-function rerender() { if (view === 'list') showList(); else if (view === 'bld' && sel) { const keep = draft; renderFormKeep(keep); } }
+function rerender() { if (view === 'pinview' || view === 'zone') return; if (view === 'list') showList(); else if (view === 'bld' && sel) { const keep = draft; renderFormKeep(keep); } }
 function renderFormKeep(keep) { const t = $('#ftxt'); if (t) keep.text = t.value; draft = keep; renderForm(); }
 
 // ---- пошук
