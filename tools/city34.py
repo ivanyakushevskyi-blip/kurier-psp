@@ -133,7 +133,7 @@ def load_buildings():
 
 def clip_footprint(o, surff):
     """контур будинку без тротуару, бордюру й дороги (за реальною поверхнею карти); один раз на будинок, незалежно від плитки"""
-    if o.get('clipped') or surff is None: return
+    if o.get('clipped') or surff is None or os.environ.get('CLIP') != '1': return   # вимкнено за рішенням Івана (05.12): форму будинків не міняємо
     o['clipped'] = True
     P = o['P']; Hs, Ws = surff.shape
     x0, y0 = max(0, int(P[:, 0].min()) - 6), max(0, int(P[:, 1].min()) - 6)
