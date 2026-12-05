@@ -68,3 +68,55 @@ def merge_buildings(B, K, MPP, log=True):
         out.append(b)
     if log: print('  об\'єднано дотичних контурів OSM: груп %d (було %d, стало %d)' % (nm, n, len(out)))
     return out
+
+
+APT = ('apartments', 'residential', 'dormitory')
+
+
+def tag_groups(B, K, MPP, rules=None, log=True):
+    """Групи дотичних багатоповерхівок (секції одного комплексу): b['gseed'] — спільне зерно кольору/матеріалу, b['style'] — особливий стиль за правилами."""
+    import json, os
+    if rules is None:
+        rules = json.load(open('data/style_overrides.json', encoding='utf-8')) if os.path.exists('data/style_overrides.json') else []
+    n = len(B); polys = []; elig = []
+    for i, b in enumerate(B):
+        try: p = Polygon(np.array(b['q'], np.float64) * K).buffer(0)
+        except Exception: p = Polygon()
+        if p.geom_type != 'Polygon': p = Polygon()
+        polys.append(p)
+        t = b.get('t', {}); bt = t.get('building', 'yes')
+        lv = t.get('building:levels'); lv = int(lv) if lv and str(lv).isdigit() else 0
+        a = p.area * MPP * MPP if not p.is_empty else 0
+        elig.append(a >= 250 and (bt in APT or (bt == 'yes' and lv >= 4)) and (lv >= 4 or (b.get('h') or 0) >= 9.5))
+    tr = STRtree(polys); par = list(range(n))
+    def find(x):
+        while par[x] != x: par[x] = par[par[x]]; x = par[x]
+        return x
+    for i, p in enumerate(polys):
+        if not elig[i]: continue
+        for j in tr.query(p.buffer(1.5)):
+            j = int(j)
+            if j <= i or not elig[j]: continue
+            if p.boundary.buffer(1.2).intersection(polys[j].boundary).length * MPP < 1.4: continue
+            par[find(j)] = find(i)
+    groups = {}
+    for i in range(n):
+        if elig[i]: groups.setdefault(find(i), []).append(i)
+    ng = 0
+    for r, ms in groups.items():
+        if len(ms) < 2: continue
+        ng += 1
+        root = min(ms); bb = polys[root].bounds
+        seed = int(bb[0] * 7 + bb[1] * 13) + 5
+        sty = None
+        for rule in rules:
+            for k in ms:
+                t = B[k].get('t', {})
+                if rule['street'] in t.get('addr:street', '') and any(str(x).strip().startswith(rule['num_prefix']) for x in str(t.get('addr:housenumber', '')).split('+')) \
+                        and t.get('building') in rule.get('building', [t.get('building')]):
+                    sty = rule['style']
+        for k in ms:
+            B[k]['gseed'] = seed
+            if sty: B[k]['style'] = sty
+    if log: print("  груп багатоповерхівок (спільний вигляд): %d" % ng)
+    return B

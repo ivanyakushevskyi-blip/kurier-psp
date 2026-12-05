@@ -118,8 +118,12 @@ PAN_PAINT = [(232, 208, 132), (226, 214, 150), (184, 214, 168), (170, 200, 226),
 PAN_ACC_OLD = [(168, 72, 58), (150, 70, 56), (128, 92, 70), (186, 138, 84)]         # цегляно-червоний, коричневий, охра
 PAN_ACC_NEW = [(150, 84, 70), (96, 104, 118), (118, 128, 90), (174, 112, 84), (92, 96, 100)]
 
-def panel_scheme(rs, tp):
-    """схема кольорів будинку-панельки: один набір на весь будинок"""
+def panel_scheme(rs, tp, style=None):
+    """схема кольорів будинку-панельки: один набір на весь будинок; style='brick2' — бежева цегла з темно-коричневими смугами сходів і лоджіями"""
+    if style == 'brick2':
+        wall = jit((222, 176, 122), rs, 4)
+        return dict(wall=wall, acc=(84, 60, 50), plinth=(92, 68, 56), painted=False, secL=15.0, stripe=4.4, loggia=True,
+                    frame=(236, 232, 224), cap=(80, 58, 48), stripe_loggia=True)
     painted = rs.random() < 0.38
     if painted:
         wall = jit(PAN_PAINT[rs.randrange(len(PAN_PAINT))], rs, 5)
@@ -156,13 +160,17 @@ def panel_tex(tp, w, floors, Lm, rs, sch, shop, entr):
             if acc:
                 for f in range(floors):
                     yb = hp - f * FLOOR
-                    if 0 < f < floors:                                 # візерунок: світлі крапки між вікнами
+                    if sch.get('stripe_loggia'):                       # засклені лоджії в темній смузі
+                        if 0 < f < floors:
+                            T[yb - 6:yb - 2, x0 + 1:x0 + sw - 1] = (150, 172, 184); T[yb - 4, x0 + 1:x0 + sw - 1] = (182, 200, 208)
+                            T[yb - 2, x0:x0 + sw] = dark(acc, 0.8)
+                    elif 0 < f < floors:                               # візерунок: світлі крапки між вікнами
                         T[yb - 4, x0:x0 + sw:2] = dark(acc, 1.25)
         else:
             xs = (x0 + x1) // 2
         for f in range(floors):                                        # вікна сходів: по одному на пів-поверх
             yb = hp - f * FLOOR
-            if f == 0: continue
+            if f == 0 or sch.get('stripe_loggia'): continue
             T[yb - 4:yb - 2, xs - 1:xs + 1] = GLASS
             T[yb - 4, xs - 1] = GLASS_HI
         a0 = x0 + sw; k = max(1, int((x1 - a0) / pitch))
@@ -196,7 +204,8 @@ def panel_tex(tp, w, floors, Lm, rs, sch, shop, entr):
         T[hp - FLOOR + 1:hp, PAD + 1:PAD + w - 1] = GLASS
         for q in range(PAD + 2, PAD + w - 2, 7): T[hp - FLOOR + 1:hp, q] = (200, 204, 206)
         T[hp - FLOOR - 2:hp - FLOOR + 1, PAD:PAD + w] = shop
-    T[0, :] = lt; T[1, :] = dark(wall, 0.72)                           # парапет
+    if sch.get('cap'): T[0:3, :] = sch['cap']                          # темний парапет
+    else: T[0, :] = lt; T[1, :] = dark(wall, 0.72)                     # парапет
     T[hp - 1, :] = dark(wall, 0.55)                                    # цоколь
     return T[:, PAD:PAD + w]
 

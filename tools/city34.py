@@ -115,7 +115,7 @@ def load_roads_fences(D):
 def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
     import merge34
-    D['B'] = merge34.merge_buildings(D['B'], K, MPP)
+    D['B'] = merge34.tag_groups(merge34.merge_buildings(D['B'], K, MPP), K, MPP)
     load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
@@ -206,6 +206,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         if rb is None: continue
         h = o['b']['h']; floors = max(1, int(round(h / 3.0)))
         tp = S.btype(o['b'], floors, o['a'])
+        if o['b'].get('style') == 'brick2' and tp in ('brick', 'old', 'khrush', 'brezh', 'store'): tp = 'brezh'   # весь комплекс — один тип
         bt_ = o['b'].get('t', {}).get('building', 'yes')
         if tp == 'shed' and o['a'] < 60 and bt_ not in ('garages', 'kiosk', 'service'): tp = 'yardshed'
         if o['a'] < KIOSK_M2: tp = 'yardshed'
@@ -355,8 +356,9 @@ def draw_building(B, o):
         S.draw_house(B, P, o['rb'], rs, floors); return
     if tp == 'yardshed':
         S.draw_house(B, P, o['rb'], rs, 1, shed=True); return
-    sch = S.panel_scheme(rs, tp) if tp in ('khrush', 'brezh') else None
-    wall = sch['wall'] if sch else S.jit(S.PAL[tp][rs.randrange(len(S.PAL[tp]))], rs, 6)
+    rg = random.Random(o['b']['gseed']) if o['b'].get('gseed') else rs          # секції одного комплексу — спільні колір і матеріал
+    sch = S.panel_scheme(rg, tp, o['b'].get('style')) if tp in ('khrush', 'brezh') else None
+    wall = sch['wall'] if sch else S.jit(S.PAL[tp][rg.randrange(len(S.PAL[tp]))], rg, 6)
     n = len(P)
     area2 = sum(P[k][0] * P[(k + 1) % n][1] - P[(k + 1) % n][0] * P[k][1] for k in range(n))
     sgn = 1 if area2 > 0 else -1
