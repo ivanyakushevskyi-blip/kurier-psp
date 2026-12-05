@@ -131,6 +131,35 @@ def load_buildings():
     return out
 
 
+def clip_footprint(o, surff):
+    """контур будинку без тротуару, бордюру й дороги (за реальною поверхнею карти); один раз на будинок, незалежно від плитки"""
+    if o.get('clipped') or surff is None: return
+    o['clipped'] = True
+    P = o['P']; Hs, Ws = surff.shape
+    x0, y0 = max(0, int(P[:, 0].min()) - 6), max(0, int(P[:, 1].min()) - 6)
+    x1, y1 = min(Ws, int(P[:, 0].max()) + 7), min(Hs, int(P[:, 1].max()) + 7)
+    if x1 - x0 < 4 or y1 - y0 < 4 or (x1 - x0) * (y1 - y0) > 4_000_000: return
+    sf = np.asarray(surff[y0:y1, x0:x1])
+    m = np.zeros(sf.shape, np.uint8); cv2.fillPoly(m, [np.round(P - [x0, y0]).astype(np.int32)], 1)
+    a0 = int(m.sum())
+    if a0 < 30: return
+    bad = np.isin(sf, (3, 4)).astype(np.uint8)
+    for P_, wd, bb in ROADS:
+        if bb[2] < x0 or bb[0] > x1 or bb[3] < y0 or bb[1] > y1: continue
+        cv2.polylines(bad, [np.round(P_ - [x0, y0]).astype(np.int32)], False, 1, max(1, wd - 1))
+    keep = m & (1 - bad)
+    kept = int(keep.sum())
+    if a0 - kept < 0.03 * a0 or kept < 0.4 * a0: return                       # майже не зачіпає — лишаємо; майже весь на тротуарі — теж (крамниці на вулиці)
+    keep = cv2.morphologyEx(keep, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    cn, _ = cv2.findContours(keep, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not cn: return
+    c = max(cn, key=cv2.contourArea)
+    if cv2.contourArea(c) < 0.4 * a0: return
+    q = cv2.approxPolyDP(c, 1.2, True).reshape(-1, 2).astype(np.float32)
+    if len(q) < 3: return
+    o['P0'] = P; o['P'] = q + [x0, y0]
+
+
 def tile_jobs(W, H, lim=None):
     js = []
     for ty in range(0, H, T):
@@ -153,6 +182,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     if not S.GROUND_OK: ground_without_crowns(B, crownc)
     # будинки, що можуть торкнутися полотна (фасад угору до ~MB пікс, тінь праворуч до ~ML)
     sel = [o for o in BL if o['bb'][2] >= cx0 - 4 and o['bb'][0] <= cx1 + 4 and o['bb'][3] >= cy0 - 4 and o['bb'][1] <= cy1 + 4]
+    for o in sel: clip_footprint(o, surff)
     # дороги -> відстань до дороги (пікс)
     rm = np.ones((ch, cw), np.uint8)
     for P_, wd, bb in ROADS:
@@ -263,14 +293,18 @@ def fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist):
     if not hs: return []
     sf = np.asarray(surff[cy0:cy1, cx0:cx1])
     side = np.isin(sf, (3, 4)).astype(np.uint8)
+    yard = sf == 1                                                              # ґрунт/трава двору
     hm = np.zeros((ch, cw), np.uint8)
     for o in hs: cv2.fillPoly(hm, [np.round(o['P']).astype(np.int32)], 1)
     hd = cv2.distanceTransform(1 - hm, cv2.DIST_L2, 3)
     k_ = int(4 / S.MPP) | 1
     nos = cv2.dilate(side, np.ones((k_, k_), np.uint8)) == 0                     # вулиця без тротуару — паркан біля краю дороги
-    edge = (((cv2.dilate(side, np.ones((3, 3), np.uint8)) > 0) & (side == 0) & (rdist > 0)) | (nos & (rdist >= 3) & (rdist < 4.5))) \
-        & (rdist < 14 / S.MPP) & (hd < 22 / S.MPP) & (bmd == 0)
+    d5 = cv2.dilate(side, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
+    d3 = cv2.dilate(side, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    near = (d5 > 0) & (d3 == 0)                                                  # смуга 2–3 пікс за краєм тротуару, з боку двору
+    edge = (yard & (((near) & (rdist >= 3)) | (nos & (rdist >= 3) & (rdist < 5)))) & (rdist < 14 / S.MPP) & (hd < 22 / S.MPP) & (bmd == 0)
     if not edge.any(): return []
+    edge = cv2.ximgproc.thinning(edge.astype(np.uint8) * 255) > 0               # тонка лінія: без «туди й назад»
     HC = np.array([o['P'].mean(0) for o in hs], np.float32)
     cnts, _ = cv2.findContours(edge.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
     pieces = []
@@ -286,6 +320,14 @@ def fence_items(surff, cx0, cy0, cx1, cy1, rdist, bmd, crownc, blist):
                 d = np.hypot(*(HC - m).T); h = int(np.argmin(d))
                 if d[h] > 30 / S.MPP: continue
                 pieces.append((p0, p1, h, float(d[h])))
+    occ = np.zeros((ch, cw), np.uint8); kept = []                                # без накладання: шматок, що вже покритий, пропускаємо
+    for pc in sorted(pieces, key=lambda z: z[3]):
+        p0, p1 = pc[0], pc[1]
+        pts = [p0 + (p1 - p0) * t for t in (0.1, 0.3, 0.5, 0.7, 0.9)]
+        if sum(occ[int(np.clip(p[1], 0, ch - 1)), int(np.clip(p[0], 0, cw - 1))] > 0 for p in pts) >= 3: continue
+        cv2.line(occ, tuple(np.round(p0).astype(int)), tuple(np.round(p1).astype(int)), 1, 5)
+        kept.append(pc)
+    pieces = kept
     # ворота: шматок, найближчий до хати
     best = {}
     for i, (p0, p1, h, d) in enumerate(pieces):
