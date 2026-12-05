@@ -26,6 +26,7 @@ if not os.environ.get('ONLYB'): cv2.imwrite(os.path.join(OUT, OVN), cv2.cvtColor
 D = CD.data(); K = CD.K; MPP = CD.MPP
 import style34 as S34, merge34
 D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
+import poi34, citygen as _CG; poi34.assign(D, _CG.px)
 MSH = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
 def btype(bt, floors, a):
     if bt in ('roof', 'carport'): return 'canopy'
@@ -61,7 +62,7 @@ for src, b in SRC:
     cx_, cy_ = int(q[:, 0].mean()), int(q[:, 1].mean())
     bid = str(b['id']) if b.get('id') is not None else ('c%d_%d' % (cx_, cy_) if src == 'osm' else '%s%d_%d' % (src[0], cx_, cy_))   # контури MS без id — ключ за центром
     out.append([bid, cx_, cy_, np.round(ap).astype(int).flatten().tolist(), fl,
-                btype(t.get('building', 'yes'), fl, a), lab, int(a), src, lift, np.round(hull).astype(int).flatten().tolist()])
+                ('kiosk' if a < 30 else t34) if os.environ.get('T34') else btype(t.get('building', 'yes'), fl, a), lab, int(a), src, lift, np.round(hull).astype(int).flatten().tolist()])
 with open(os.path.join(OUT, 'buildings.json'), 'w', encoding='utf-8') as f:
     f.write('[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False, separators=(',', ':')) for r in out) + '\n]')
 json.dump({'W': W, 'H': H, 'tile': T, 'nx': nx, 'ny': ny, 'mpp': MPP}, open(os.path.join(OUT, 'meta.json'), 'w'))

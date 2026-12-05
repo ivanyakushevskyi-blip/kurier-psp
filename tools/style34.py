@@ -78,6 +78,8 @@ def jit(c, rs, a=8): return tuple(int(np.clip(v + rs.randint(-a, a), 0, 255)) fo
 def btype(b, floors, area_m2):
     bt = b.get('t', {}).get('building', 'yes')
     if bt in ('roof', 'carport'): return 'canopy'
+    u = b.get('use')                                                   # призначення з OSM (poi34): має пріоритет над площею й поверхами
+    if u in USE_TYPE and area_m2 >= 25: return USE_TYPE[u]
     if bt in ('garage', 'garages', 'shed', 'kiosk', 'service') or area_m2 < 25: return 'shed'
     if bt in ('retail', 'commercial', 'supermarket', 'mall') or area_m2 > 3000: return 'store'
     if bt in ('house', 'detached', 'semidetached_house', 'terrace') or (floors <= 2 and area_m2 < 220): return 'house'
@@ -89,6 +91,13 @@ def btype(b, floors, area_m2):
     if 4 <= floors <= 6 and asp >= 2.2 and long_m >= 25 and 9 <= short_m <= 16: return 'khrush'   # хрущовка: довга смуга з під'їздами
     if floors >= 4: return 'brick'
     return 'old'
+
+USE_TYPE = {'kinder': 'kinder', 'school': 'school', 'univ': 'univ', 'hospital': 'hospital', 'clinic': 'hospital', 'church': 'church',
+            'gov': 'gov', 'culture': 'culture', 'hotel': 'hotel', 'industrial': 'shed', 'sport': 'sport'}
+CIVIC = ('kinder', 'school', 'univ', 'hospital', 'church', 'gov', 'culture', 'hotel', 'sport')
+CIVIC_MAXFL = {'kinder': 2, 'school': 4, 'univ': 5, 'hospital': 5, 'church': 3, 'gov': 4, 'culture': 3, 'hotel': 6, 'sport': 2}
+KINDER_WALLS = [(246, 224, 150), (190, 224, 170), (170, 206, 232), (244, 196, 160), (238, 178, 178), (252, 238, 190)]
+KINDER_ACC = [(214, 70, 60), (60, 140, 200), (80, 170, 90), (240, 160, 40)]
 
 def _shape(b, area_m2):
     """(подовженість, довша сторона в м) за мінімальним прямокутником контуру"""
@@ -109,6 +118,14 @@ PAL = {
     'glass': [(120, 150, 172), (110, 140, 160), (140, 160, 170)],
     'store': [(222, 224, 222), (210, 214, 216), (226, 220, 206)],
     'canopy': [(236, 236, 232)],
+    'kinder': KINDER_WALLS, 'school': [(236, 222, 176), (226, 206, 160), (232, 232, 220), (214, 190, 150)],
+    'univ': [(222, 204, 170), (206, 176, 150), (232, 226, 210), (190, 160, 130)],
+    'hospital': [(236, 238, 236), (226, 232, 238), (238, 232, 218)],
+    'church': [(244, 242, 234), (238, 232, 214), (228, 236, 244)],
+    'gov': [(236, 226, 196), (222, 214, 196), (232, 236, 240), (210, 204, 190)],
+    'culture': [(240, 232, 208), (232, 226, 214), (236, 220, 190)],
+    'hotel': [(226, 214, 190), (210, 206, 200), (236, 228, 208)],
+    'sport': [(206, 212, 218), (222, 224, 220)],
 }
 
 GLASS, GLASS_HI, LIT = (62, 88, 118), (146, 178, 202), (236, 210, 132)
@@ -209,11 +226,65 @@ def panel_tex(tp, w, floors, Lm, rs, sch, shop, entr):
     T[hp - 1, :] = dark(wall, 0.55)                                    # цоколь
     return T[:, PAD:PAD + w]
 
+def civic_tex(tp, w, floors, Lm, rs, wall, entr):
+    """громадські будівлі: садок, школа, університет, лікарня, церква, адміністрація, будинок культури, готель, спортзал"""
+    hp = floors * FLOOR
+    T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
+    dk, lt = dark(wall, 0.84), dark(wall, 1.08)
+    sp = {'kinder': 3.0, 'school': 2.4, 'univ': 3.0, 'hospital': 2.8, 'church': 4.5, 'gov': 3.4, 'culture': 4.2, 'hotel': 3.0, 'sport': 6.0}[tp]
+    ncol = max(1, min(int(round(Lm / sp)), w // 5)) if w >= 6 else 0
+    cw = w / max(ncol, 1)
+    wwmax = {'kinder': 6, 'school': 6, 'hospital': 5, 'church': 2, 'culture': 4, 'sport': 7}.get(tp, 4)
+    ww = int(np.clip(round(cw * (0.7 if tp in ('school', 'kinder') else 0.5)), 2, wwmax))
+    fh = FLOOR - 2 if tp in ('school', 'kinder', 'sport') else FLOOR - 3                  # висота вікна
+    door = None
+    if tp == 'kinder': acc = KINDER_ACC[rs.randrange(len(KINDER_ACC))]
+    for f in range(floors):
+        yb = hp - f * FLOOR
+        for j in range(ncol):
+            xc = int((j + 0.5) * cw); x0_ = xc - ww // 2
+            if f == 0 and entr is not None and j == ncol // 2:                              # вхід — по центру головного фасаду
+                d0 = max(0, xc - 2); T[yb - 6:yb, d0:d0 + 5] = (96, 70, 54); T[yb - 7, max(0, d0 - 2):d0 + 7] = dark(wall, 0.5)
+                door = xc; continue
+            if tp == 'church':
+                yb0 = yb - FLOOR + 1 if floors == 1 else yb - FLOOR + 2
+                T[yb0:yb - 2, x0_:x0_ + ww] = (84, 108, 140); T[yb0 - 1, x0_:x0_ + ww] = (84, 108, 140); continue
+            if tp == 'sport' and f == 0: continue
+            wy0 = yb - FLOOR + 2; wy1 = wy0 + fh
+            T[wy0 - 1:wy1 + 1, x0_ - 1:x0_ + ww + 1] = (238, 236, 228) if tp != 'hospital' else (228, 232, 236)
+            T[wy0:wy1, x0_:x0_ + ww] = LIT if rs.random() < 0.1 else GLASS
+            T[wy0, x0_:x0_ + ww] = GLASS_HI if tp != 'hospital' else (176, 200, 220)
+            if tp in ('school', 'kinder', 'hospital') and ww >= 4: T[wy0:wy1, x0_ + ww // 2] = (230, 230, 226)   # рама
+            if tp in ('gov', 'culture', 'univ') and f > 0 or (tp in ('gov', 'culture', 'univ') and f == 0): T[wy0 - 2, x0_ - 1:x0_ + ww + 1] = dark(wall, 0.72)   # перемичка
+            if tp == 'hotel' and f > 0 and j % 2 == 1:                                          # балкон
+                T[yb - 2, x0_ - 2:x0_ + ww + 2] = dark(wall, 1.12); T[yb - 1, x0_ - 2:x0_ + ww + 2] = (88, 92, 96)
+    if tp == 'kinder':                                                                          # кольорова смуга й козирок над входом
+        T[0:2, :] = acc
+        if door is not None: T[hp - 8:hp - 6, max(0, door - 4):door + 5] = acc
+    if tp in ('gov', 'culture', 'univ', 'school') and ncol >= 3:                              # пілястри між вікнами
+        for j in range(ncol + 1):
+            x = int(j * cw)
+            if 0 <= x < w: T[2:hp - 2, x:x + 1] = lt
+    if tp in ('culture', 'gov') and entr is not None and w >= 24:                              # портик: колони по центру + фронтон
+        c0, c1 = w // 2 - int(w * 0.22), w // 2 + int(w * 0.22)
+        T[hp - FLOOR * min(floors, 2):hp - 1, c0:c1] = dark(wall, 1.04)
+        for x in range(c0, c1 + 1, max(3, (c1 - c0) // 6)): T[hp - FLOOR * min(floors, 2) + 2:hp - 1, x:x + 2] = (246, 244, 238)
+        T[hp - FLOOR * min(floors, 2):hp - FLOOR * min(floors, 2) + 2, c0 - 1:c1 + 1] = (240, 238, 232)
+    if tp == 'hospital' and entr is not None and w >= 14:                                       # червоний хрест над входом
+        cx_ = w // 2; y_ = max(1, hp // 2 - 4)
+        if hp >= 12: T[y_:y_ + 5, cx_:cx_ + 1] = (200, 40, 40); T[y_ + 2, cx_ - 2:cx_ + 3] = (200, 40, 40)
+    if tp == 'church' and w >= 10 and entr is not None:                                         # портал і золотий хрестик
+        T[hp - 8:hp - 1, w // 2 - 2:w // 2 + 3] = (110, 78, 56)
+    T[0, :] = lt; T[1, :] = dk                                                                  # карниз
+    T[hp - 1, :] = dark(wall, 0.58)                                                             # цоколь
+    return T
+
 def wall_tex(tp, w, floors, Lm, rs, wall, shop, entr, sch=None):
     """текстура стіни w×hp пікс (без перспективи); w — ширина на екрані, Lm — справжня довжина, м"""
     hp = floors * FLOOR
     if tp in ('khrush', 'brezh') and sch is not None and w >= 8:
         return panel_tex(tp, w, floors, Lm, rs, sch, shop, entr)
+    if tp in CIVIC: return civic_tex(tp, w, floors, Lm, rs, wall, entr)
     T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
     dk, lt = dark(wall, 0.82), dark(wall, 1.08)
     yy = np.arange(hp)[:, None]

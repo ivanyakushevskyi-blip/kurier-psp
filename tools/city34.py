@@ -116,6 +116,7 @@ def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
     import merge34
     D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
+    import poi34, citygen as _CG; poi34.assign(D, _CG.px)
     load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
@@ -211,6 +212,9 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         if tp == 'shed' and o['a'] < 60 and bt_ not in ('garages', 'kiosk', 'service'): tp = 'yardshed'
         if o['a'] < KIOSK_M2: tp = 'yardshed'
         if tp in ('shed', 'yardshed'): floors = 1
+        if tp in S.CIVIC_MAXFL: floors = min(floors, S.CIVIC_MAXFL[tp])
+        if tp == 'univ' and floors < 3 and o['a'] > 800: floors = 3
+        if tp == 'school' and floors < 3: floors = 3 if o['a'] > 500 else 2
         if tp == 'canopy': floors = 2
         if tp == 'house':                                              # хата: 1 поверх, 2 — лише за OSM або високою тінню
             hs_ = o['b'].get('h_src')
@@ -435,7 +439,7 @@ def draw_building(B, o):
         if w < 1: continue
         shade = 1.0 if ny / L > 0.8 else (0.8 if nx > 0 else 0.92)
         entr = None
-        if q == main_k and tp in ('panel', 'brick', 'old', 'khrush', 'brezh') and floors > 1:
+        if q == main_k and tp in ('panel', 'brick', 'old', 'khrush', 'brezh') + S.CIVIC and (floors > 1 or tp in S.CIVIC):
             ncol = max(1, min(int(round(L * S.MPP / 3.2)), w // 5))
             entr = set(range(ncol // 4, ncol, max(3, ncol // 3))) if ncol >= 3 else {ncol // 2}
         Tx = S.lm_tex(o['lm'], max(w, 1), hp, q == main_k or (o.get('lm') == 'mall' and w > 120), rs) if o.get('lm') else None
@@ -446,7 +450,7 @@ def draw_building(B, o):
         for p_ in (aa, cc):
             X, Y = int(round(p_[0])), int(round(p_[1]))
             if 0 <= X < S.W: B[max(0, Y - hp):max(0, min(S.H, Y)), X] = S.dark(wall, 0.5)
-    S.draw_roof_flat(B, o['b'], P, o['rb'], dy=hp, ridge=bool(o['b'].get('merged')))
+    S.draw_roof_flat(B, o['b'], P, (84, 130, 104) if tp == 'church' else o['rb'], dy=hp, ridge=bool(o['b'].get('merged')))
 
 
 def main():
