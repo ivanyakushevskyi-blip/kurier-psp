@@ -134,3 +134,15 @@ def drop_listed(B, K, path='data/building_drop.json', log=True):
         out.append(b)
     if log and len(out) != len(B): print('  видалено за позначками: %d' % (len(B) - len(out)))
     return out
+
+
+def apply_overrides(B, K, path='data/building_overrides.json'):
+    """ручні правки за позначками Івана: {"c15694_16372": {"floors": 13, "lm": "hotel"}} — ключ як у drop_listed; поля type, floors, lm"""
+    import json, os
+    if not os.path.exists(path): return B
+    ov = json.load(open(path)); n = 0
+    for b in B:
+        key = str(b['id']) if b.get('id') is not None else 'c%d_%d' % tuple(int(v) for v in (np.array(b['q'], np.float32) * K).mean(0))
+        if key in ov: b['ovr'] = ov[key]; n += 1
+    print('  ручні правки (building_overrides): %d' % n, flush=True)
+    return B

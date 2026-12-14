@@ -116,7 +116,7 @@ def load_buildings():
     D = CD.data(); K = CD.K; MPP = CD.MPP
     import merge34
     D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
-    import poi34, citygen as _CG; poi34.assign(D, _CG.px)
+    import poi34, citygen as _CG; poi34.assign(D, _CG.px); merge34.apply_overrides(D['B'] + D['SAT'], K)
     load_roads_fences(D); load_trees()
     msh = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
     out = []
@@ -195,6 +195,7 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
     def rd(x, y): return rdist[int(np.clip(y, 0, ch - 1)), int(np.clip(x, 0, cw - 1))]
     # кіоски/будки біля дороги: прибрати, землю під ними домалювати з околиці; дрібне у дворах — сараї
     kmask = np.zeros((ch, cw), np.uint8)
+    cmask_polys = []
     bm = np.zeros((ch, cw), np.uint8)
     blist = []
     for o in sel:
@@ -215,7 +216,9 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         if tp in S.CIVIC_MAXFL: floors = min(floors, S.CIVIC_MAXFL[tp])
         if tp == 'univ' and floors < 3 and o['a'] > 800: floors = 3
         if tp == 'school' and floors < 3: floors = 3 if o['a'] > 500 else 2
-        if tp == 'canopy': floors = 2
+        if tp == 'canopy':
+            floors = 2
+            if o['a'] >= 40: cmask_polys.append(np.round(P).astype(np.int32))   # навіс прозорий: стерти «дах» зі землі під ним
         if tp == 'house':                                              # хата: 1 поверх, 2 — лише за OSM або високою тінню
             hs_ = o['b'].get('h_src')
             two = (hs_ == 'osm' and h >= 6) or (hs_ in ('shadow', None) and 7.5 <= h <= 12) or (o['src'] == 'sat' and h >= 7.5)
@@ -224,14 +227,24 @@ def render_tile(tx, ty, BL, mapf, crownf, shops_all, W, H, surff=None):
         for lx_, ly_, lk in S.LMK:
             if lk == 'tower': continue
             if cv2.pointPolygonTest(P, (float(lx_ - cx0), float(ly_ - cy0)), True) > -25: lm = lk
+        ov_ = o['b'].get('ovr') or {}
+        if ov_.get('lm'): lm = ov_['lm']
+        if o['b'].get('use') == 'fuel' and tp == 'store': floors = 1
         if lm == 'cinema': floors = 4
         if lm == 'mall': floors = 6
         if lm == 'depot': floors = 4
+        if ov_.get('floors'): floors = int(ov_['floors'])
+        if ov_.get('type'): tp = ov_['type']
         seed = int(o['bb'][0] * 7 + o['bb'][1] * 13)                    # стабільне «випадкове» для будинку між плитками
         hp = floors * S.FLOOR
         if tp == 'house' and not lm: hp = int(S.zpx(3.2 * floors + 2.5))           # стіни + схилий дах
         if tp == 'yardshed': hp = int(S.zpx(3.2))
         blist.append(dict(i=seed, b=o['b'], P=P.astype(np.float32), rb=rb, floors=floors, tp=tp, hp=hp, lm=lm))
+    for Pc_ in cmask_polys:                                            # земля під навісом: колір з околиці (асфальт/ґрунт), а не запечений дах
+        mm_ = np.zeros(kmask.shape, np.uint8); cv2.fillPoly(mm_, [Pc_], 1)
+        noise = np.random.RandomState(int(Pc_[:, 0].sum()) & 0xffff).randint(-4, 5, B.shape[:2])[..., None]
+        sel_ = mm_.astype(bool)                                         # під навісом (АЗС, парковка) — асфальт/бетон
+        B[sel_] = np.clip(np.array((112, 114, 118))[None, :] + noise[sel_], 0, 255).astype(np.uint8)
     if kmask.any():
         km = cv2.dilate(kmask, np.ones((5, 5), np.uint8))
         B = cv2.inpaint(B, km, 4, cv2.INPAINT_TELEA)
@@ -459,13 +472,13 @@ def draw_building(B, o):
             entr = set(range(ncol // 4, ncol, max(3, ncol // 3))) if ncol >= 3 else {ncol // 2}
         Tx = S.lm_tex(o['lm'], max(w, 1), hp, q == main_k or (o.get('lm') == 'mall' and w > 120), rs) if o.get('lm') else None
         if Tx is None: Tx = S.wall_tex(tp, max(w, 1), floors, L * S.MPP, rs, wall, shop_col if (shop_here and q == main_k) else None, entr, sch)
-        if dx < 0 and not o.get('lm'): Tx = Tx[:, ::-1]
+        if dx < 0 and (not o.get('lm') or o.get('lm') in ('hotel', 'glassmall')): Tx = Tx[:, ::-1]
         aa, cc = (a, c) if dx > 0 else (c, a)
         S.blit_wall(B, aa, cc, Tx, shade)
-        for p_ in (aa, cc):
+        for p_ in ((aa, cc) if tp != 'canopy' else ()):                    # навіс: прозорий, без вертикальних ребер
             X, Y = int(round(p_[0])), int(round(p_[1]))
             if 0 <= X < S.W: B[max(0, Y - hp):max(0, min(S.H, Y)), X] = S.dark(wall, 0.5)
-    S.draw_roof_flat(B, o['b'], P, (84, 130, 104) if tp == 'church' else o['rb'], dy=hp, ridge=bool(o['b'].get('merged')))
+    S.draw_roof_flat(B, o['b'], P, (84, 130, 104) if tp == 'church' else (70, 120, 176) if o.get('lm') == 'glassmall' else o['rb'], dy=hp, ridge=bool(o['b'].get('merged')))
 
 
 def main():

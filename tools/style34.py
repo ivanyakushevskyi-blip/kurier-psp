@@ -93,7 +93,7 @@ def btype(b, floors, area_m2):
     return 'old'
 
 USE_TYPE = {'kinder': 'kinder', 'school': 'school', 'univ': 'univ', 'hospital': 'hospital', 'clinic': 'hospital', 'church': 'church',
-            'gov': 'gov', 'culture': 'culture', 'hotel': 'hotel', 'industrial': 'shed', 'sport': 'sport'}
+            'gov': 'gov', 'culture': 'culture', 'hotel': 'hotel', 'industrial': 'shed', 'sport': 'sport', 'fuel': 'store'}
 CIVIC = ('kinder', 'school', 'univ', 'hospital', 'church', 'gov', 'culture', 'hotel', 'sport')
 CIVIC_MAXFL = {'kinder': 2, 'school': 4, 'univ': 5, 'hospital': 5, 'church': 3, 'gov': 4, 'culture': 3, 'hotel': 6, 'sport': 2}
 KINDER_WALLS = [(246, 224, 150), (190, 224, 170), (170, 206, 232), (244, 196, 160), (238, 178, 178), (252, 238, 190)]
@@ -302,7 +302,7 @@ def wall_tex(tp, w, floors, Lm, rs, wall, shop, entr, sch=None):
         return T
     if tp == 'canopy':                                                 # навіс (АЗС, зупинка): тонкий дах на колонах, під ним видно землю
         T[:] = 0; T[0:2, :] = wall; T[2, :] = dark(wall, 0.6)
-        for q in range(1, w - 1, max(6, w // 3)): T[2:hp, q:q + 2] = (120, 124, 128)
+        for q in range(2, w - 2, max(36, w // 4)): T[2:hp, q:q + 2] = (120, 124, 128)
         return T
     if tp == 'store':                                                  # торговий: світлі панелі, скляна вітрина знизу, пояс-вивіска
         for y in range(3, hp, 4): T[y, :] = dark(wall, 0.93)
@@ -379,7 +379,7 @@ F35 = {
  'М': ['101', '111', '111', '101', '101'], 'Н': ['101', '101', '111', '101', '101'], 'О': ['010', '101', '101', '101', '010'],
  'П': ['111', '101', '101', '101', '101'], 'Р': ['110', '101', '110', '100', '100'], 'Т': ['111', '010', '010', '010', '010'],
  'Ц': ['101', '101', '101', '111', '001'], 'Ч': ['101', '101', '011', '001', '001'], 'Ш': ['101', '101', '111', '111', '111'],
- '.': ['000', '000', '000', '000', '010'], ' ': ['000', '000', '000', '000', '000'], 'Г': ['111', '100', '100', '100', '100'],
+ '.': ['000', '000', '000', '000', '010'], ' ': ['000', '000', '000', '000', '000'], 'Г': ['111', '100', '100', '100', '100'], 'Д': ['011', '101', '101', '111', '101'], 'Я': ['011', '101', '011', '101', '101'],
 }
 
 def text_w(t, sc=1): return (len(t) * 4 - 1) * sc
@@ -416,25 +416,54 @@ def lm_tex(kind, w, hp, main, rs):
         for q in range(0, w, 3): T[0, q] = dark(wall, 0.8)
         T[hp - 1] = dark(wall, 0.5); return T
     if kind == 'mall':                                                 # гіпермаркет: сендвіч-панелі, помаранчевий пояс, вивіска, вхідний портал
-        wall = (226, 228, 226)
+        wall = (240, 242, 244); BLU = (36, 70, 150)
         T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
-        for y in range(4, hp, 4): T[y] = dark(wall, 0.92)
-        T[0:5] = (232, 104, 34); T[5] = dark((232, 104, 34), 0.7)
+        for q in range(0, w, 12):                                      # фірмові сині вертикальні смуги на білому
+            T[:hp - FLOOR * 2 - 1, q:q + 6] = BLU
+        T[hp - FLOOR * 2 - 3:hp - FLOOR * 2 - 1, :] = (250, 250, 248)  # білий карниз над вітриною
+        T[hp - FLOOR * 2 - 1:hp - FLOOR + 1, :] = (232, 104, 34); T[hp - FLOOR * 2 - 1, :] = dark((232, 104, 34), 0.75)   # помаранчева смуга
+        T[hp - FLOOR + 1:hp - 1, 1:w - 1] = GLASS                      # скляна вітрина першого поверху
+        for q in range(3, w - 2, 7): T[hp - FLOOR + 1:hp - 1, q] = (200, 204, 206)
         if main:
             t = 'ЕПІЦЕНТР'; sc = 3 if (text_w(t, 3) < w * 0.5 and 8 + 5 * 3 + 9 < hp - FLOOR * 2) else (2 if 8 + 19 < hp - FLOOR * 2 else 1)
             bw, bh = text_w(t, sc) + 10 + 5 * sc + 6, 5 * sc + 8
             bx, by = (w - bw) // 2, 8
-            T[by:by + bh, bx:bx + bw] = (232, 104, 34); T[by + bh, bx:bx + bw] = dark((232, 104, 34), 0.6)
-            draw_text(T, bx + 5, by + 4, t, (255, 255, 255), sc)
+            T[by:by + bh, bx:bx + bw] = (250, 250, 248); T[by + bh, bx:bx + bw] = dark((250, 250, 248), 0.6)
+            draw_text(T, bx + 5, by + 4, t, BLU, sc)
             kx = bx + 5 + text_w(t, sc) + 5                             # «К» у квадраті
             T[by + 3:by + 5 + 5 * sc, kx:kx + 5 * sc] = (255, 214, 40)
-            draw_text(T, kx + sc, by + 4, 'К', (232, 104, 34), sc)
+            draw_text(T, kx + sc, by + 4, 'К', BLU, sc)
             px_ = w // 2; T[hp - FLOOR * 2 + 1:hp - 1, px_ - 10:px_ + 10] = GLASS   # вхід
             for q in range(px_ - 10, px_ + 10, 4): T[hp - FLOOR * 2 + 1:hp - 1, q] = (200, 204, 206)
             T[hp - FLOOR * 2 - 1:hp - FLOOR * 2 + 1, px_ - 13:px_ + 13] = (232, 104, 34)
             for q in range(6, w - 6, 26):
                 if abs(q - px_) > 20: T[hp - 8:hp - 1, q:q + 7] = (150, 154, 156); T[hp - 8:hp - 1, q:q + 7:2] = (132, 136, 138)   # ворота складу
         T[hp - 1] = dark(wall, 0.5); return T
+    if kind == 'hotel':                                                # «Поділля»: білий бетон, сітка балконів-ніш, напис зверху
+        wall = (238, 236, 230)
+        T = np.zeros((hp, w, 3), np.uint8); T[:] = wall
+        nf = max(1, hp // FLOOR)
+        for f in range(nf):
+            yb = hp - f * FLOOR
+            for q in range(2, w - 5, 6):
+                T[yb - FLOOR + 2:yb - 2, q:q + 4] = (92, 96, 104)         # ніша балкона
+                T[yb - 3, q:q + 4] = (214, 214, 210); T[yb - FLOOR + 3:yb - 4, q + 1:q + 3] = GLASS
+        if main:
+            t = 'ПОДІЛЛЯ'; sc = 2 if text_w(t, 2) < w - 6 else 1
+            T[0:FLOOR - 1, :] = (84, 88, 94); draw_text(T, max(1, (w - text_w(t, sc)) // 2), 1, t, (120, 200, 236), sc)
+        T[hp - 1] = dark(wall, 0.5); return T
+    if kind == 'glassmall':                                            # скляний ТЦ: дзеркальне блакитне скло, пояси, темні профілі
+        T = np.zeros((hp, w, 3), np.uint8)
+        yy = np.arange(hp)[:, None]
+        grad = (0.82 + 0.3 * (1 - yy / max(hp, 1))).astype(np.float32)
+        T[:] = np.clip(np.array((58, 108, 168), np.float32)[None, None, :] * grad[:, :, None], 0, 255).astype(np.uint8)
+        for f in range(max(1, hp // FLOOR)):
+            T[hp - f * FLOOR - 1, :] = (160, 188, 214)                  # перекриття
+            T[hp - f * FLOOR - 2, :] = (120, 156, 196)
+        for q in range(0, w, 9): T[:, q] = (34, 66, 112)                # профілі
+        for q in range(5, w - 6, 23): T[0:hp - 3, q:q + 3] = np.clip(T[0:hp - 3, q:q + 3].astype(np.int16) + 34, 0, 255).astype(np.uint8)   # відблиск
+        if main and hp > FLOOR * 3: T[hp - FLOOR * 2:hp - 1, w // 3:2 * w // 3] = (44, 80, 130)
+        T[hp - 1] = (30, 46, 70); return T
     if kind == 'annex':                                                # прибудова: 3 поверхи, вохра, вікна в білих обрамленнях з «бровами»
         OCH, WH = (230, 196, 118), (244, 240, 230)
         T = np.zeros((hp, w, 3), np.uint8); T[:] = OCH

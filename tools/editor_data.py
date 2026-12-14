@@ -26,7 +26,7 @@ if not os.environ.get('ONLYB'): cv2.imwrite(os.path.join(OUT, OVN), cv2.cvtColor
 D = CD.data(); K = CD.K; MPP = CD.MPP
 import style34 as S34, merge34
 D['B'] = merge34.tag_groups(merge34.merge_buildings(merge34.drop_listed(D['B'], K), K, MPP), K, MPP)
-import poi34, citygen as _CG; poi34.assign(D, _CG.px)
+import poi34, citygen as _CG; poi34.assign(D, _CG.px); merge34.apply_overrides(D['B'] + D['SAT'], K)
 MSH = json.load(open('build/ms_heights.json'))['h'] if os.path.exists('build/ms_heights.json') else {}
 def btype(bt, floors, a):
     if bt in ('roof', 'carport'): return 'canopy'

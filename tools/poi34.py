@@ -20,14 +20,14 @@ TAG_USE = {
     ('amenity', 'townhall'): 'gov', ('amenity', 'courthouse'): 'gov', ('amenity', 'police'): 'gov',
     ('amenity', 'fire_station'): 'gov', ('office', 'government'): 'gov', ('amenity', 'post_office'): 'gov',
     ('tourism', 'hotel'): 'hotel', ('tourism', 'hostel'): 'hotel', ('tourism', 'guest_house'): 'hotel',
-    ('leisure', 'sports_centre'): 'sport', ('leisure', 'stadium'): 'sport',
+    ('amenity', 'fuel'): 'fuel', ('leisure', 'sports_centre'): 'sport', ('leisure', 'stadium'): 'sport',
 }
 # ділянка: що вважати «головною будівлею» й мінімальна площа, м²
 AREA_USE = {'kinder': 120, 'school': 350, 'univ': 350, 'hospital': 250, 'clinic': 250, 'gov': 200, 'culture': 250}
 # точка: у житловому будинку (крамниця/кабінет на 1-му поверсі) ці призначення не міняють вигляд
-SOFT = {'clinic', 'gov', 'hotel', 'culture'}
+SOFT = {'clinic', 'gov', 'hotel', 'culture'}   # fuel: крамниця АЗС — окремий невеликий корпус (не житловий)
 RESIDENTIAL = {'apartments', 'residential', 'house', 'detached', 'terrace', 'semidetached_house', 'dormitory'}
-PRIO = ['church', 'kinder', 'school', 'univ', 'hospital', 'culture', 'gov', 'clinic', 'hotel', 'sport', 'dorm', 'industrial']
+PRIO = ['fuel', 'church', 'kinder', 'school', 'univ', 'hospital', 'culture', 'gov', 'clinic', 'hotel', 'sport', 'dorm', 'industrial']
 
 
 def _sets(buildings):
